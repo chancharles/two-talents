@@ -10,7 +10,7 @@
   "horizonYears": 40,
   "province": "ON",
   "filingStatus": "couple",
-  "nonRegInitialAcbPct": 0.5,
+  "nonRegUnrealizedGainPct": 0,
   "cppOasAnnualCad": 0,
   "cppOasStartYear": 10,
   "equityTargetPct": 0.75,

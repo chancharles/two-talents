@@ -16,7 +16,10 @@ import {
   PROVINCIAL_TAX_CONFIG,
   formatBracketLines,
 } from '../engine/canadianTax';
-import { getStartingInvestableCad } from '../engine/simulator';
+import {
+  getStartingInvestableCad,
+  isCashStartStrategy,
+} from '../engine/simulator';
 import {
   CASH_RESERVE_MODE_DOCS,
   DEPLOYMENT_STRATEGY_DOCS,
@@ -240,6 +243,35 @@ export function Sidebar({
             onChange={(v) => update('fxUsdToCad', v)}
           />
         </div>
+        {(() => {
+          const cashStartLocked = isCashStartStrategy(params);
+          return (
+            <div className="space-y-1">
+              <NumberField
+                label="Non-Reg Unrealized Gain (%)"
+                value={
+                  cashStartLocked
+                    ? 0
+                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
+                }
+                max={100}
+                step={5}
+                disabled={cashStartLocked}
+                onChange={(v) =>
+                  update(
+                    'nonRegUnrealizedGainPct',
+                    Math.max(0, Math.min(1, v / 100)),
+                  )
+                }
+              />
+              <p className="text-[10px] text-slate-400 leading-snug">
+                {cashStartLocked
+                  ? 'Locked to 0% because the selected deployment/timing strategy starts from cash.'
+                  : '0% if starting from cash; higher if holding appreciated stocks.'}
+              </p>
+            </div>
+          );
+        })()}
       </CollapsibleSection>
 
       {/* 2. Spending, Inflation & Tax */}
@@ -267,24 +299,13 @@ export function Sidebar({
           value={params.inflationRate}
           onChange={(v) => update('inflationRate', v)}
         />
-        <div className="grid grid-cols-2 gap-2.5">
-          <NumberField
-            label="Runway (Years)"
-            value={params.horizonYears}
-            max={60}
-            step={5}
-            onChange={(v) => update('horizonYears', v)}
-          />
-          <NumberField
-            label="Non-Reg Cost Basis (%)"
-            value={Number((params.nonRegInitialAcbPct * 100).toFixed(0))}
-            max={100}
-            step={5}
-            onChange={(v) =>
-              update('nonRegInitialAcbPct', Math.max(0, Math.min(1, v / 100)))
-            }
-          />
-        </div>
+        <NumberField
+          label="Runway (Years)"
+          value={params.horizonYears}
+          max={60}
+          step={5}
+          onChange={(v) => update('horizonYears', v)}
+        />
         <div className="grid grid-cols-2 gap-2.5">
           {(() => {
             const provCfg = PROVINCIAL_TAX_CONFIG[params.province];
@@ -405,8 +426,8 @@ export function Sidebar({
             <strong className="text-slate-200">Couple</strong> splits taxable income 50/50. Income stacks YTD across each 12-month year.
           </div>
           <div>
-            <span className="font-semibold text-amber-300">Non-Reg Cost Basis %:</span>{' '}
-            Starting Adjusted Cost Base (ACB) fraction of Non-Reg funds. Only the gain above ACB is taxed (50% inclusion).{' '}
+            <span className="font-semibold text-amber-300">Non-Reg Unrealized Gain %:</span>{' '}
+            Starting unrealized gain fraction of Non-Reg funds (set in Accounts &amp; Currency). Existing gains plus future growth above starting cost basis are taxed at 50% inclusion on withdrawal.{' '}
             <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
             <strong className="text-slate-200">TFSA</strong> is 0%.
           </div>
@@ -925,6 +946,7 @@ interface NumberFieldProps {
   value: number;
   step?: number;
   max?: number;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }
 
@@ -933,6 +955,7 @@ function NumberField({
   value,
   step = 1,
   max,
+  disabled = false,
   onChange,
 }: NumberFieldProps) {
   const [draft, setDraft] = useState(String(value));
@@ -957,6 +980,7 @@ function NumberField({
         value={draft}
         step={step}
         max={max}
+        disabled={disabled}
         onChange={(e) => {
           const raw = e.target.value;
           setDraft(raw);
@@ -971,7 +995,7 @@ function NumberField({
             setDraft(String(value));
           }
         }}
-        className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+        className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
       />
     </label>
   );

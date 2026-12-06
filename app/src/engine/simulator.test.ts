@@ -13,6 +13,7 @@ import {
   DEFAULT_PARAMS,
   evaluateStrategiesForYear,
   getAvailableStartYears,
+  isCashStartStrategy,
   runHistoricalGauntlet,
   simulateCohort,
 } from './simulator';
@@ -727,7 +728,7 @@ describe('S&P 500 Simulation Engine', () => {
       horizonYears: 1,
       province: 'ON',
       filingStatus: 'single',
-      nonRegInitialAcbPct: 0.2,
+      nonRegUnrealizedGainPct: 0.8,
       cppOasAnnualCad: 0,
       dividendYield: 0,
       bondYield: 0,
@@ -767,6 +768,19 @@ describe('S&P 500 Simulation Engine', () => {
     expect(rrspFirstCouple.endingTotalNominal).toBeGreaterThan(
       rrspFirstSingle.endingTotalNominal,
     );
+
+    // Cash-start strategies (all_cash / dca / drawdown_tranches / dip_buy_ath_sell) auto-lock starting unrealized gain to 0%
+    expect(isCashStartStrategy({ deploymentStrategy: 'all_cash', marketTimingStrategy: 'buy_and_hold' })).toBe(true);
+    expect(isCashStartStrategy({ deploymentStrategy: 'dca', marketTimingStrategy: 'buy_and_hold' })).toBe(true);
+    expect(isCashStartStrategy({ deploymentStrategy: 'lump_sum', marketTimingStrategy: 'buy_and_hold' })).toBe(false);
+
+    const allCashWithGainSet = simulateCohort(synthetic, 0, {
+      ...base,
+      deploymentStrategy: 'all_cash',
+      withdrawalOrder: ['non_reg', 'tfsa', 'rrsp'],
+    });
+    // With 0% return and cash-start lock (0% unrealized gain), Non-Reg withdrawal pays $0 tax -> $216k remaining
+    expect(allCashWithGainSet.endingTotalNominal).toBeCloseTo(216_000, 1);
   });
 
   it('loads and resamples NASDAQ (^IXIC) dataset cleanly from 1971-02 to 2026', () => {
@@ -781,5 +795,54 @@ describe('S&P 500 Simulation Engine', () => {
 
     const gauntlet = runHistoricalGauntlet(ndxMonthly, TEST_PARAMS, ndxDaily);
     expect(gauntlet.totalCompleteCount).toBeGreaterThanOrEqual(14);
+  });
+
+  it('records chronological buy and sell transactions when recordTransactions is enabled', () => {
+    const idx2000 = findIndexByYm(series, '2000-03');
+    const dailySeries = buildDailySeries(raw);
+
+    const drawdownExitRes = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 5,
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'drawdown_exit',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        drawdownExitSpreadMonths: 2,
+        simulationGranularity: 'daily',
+      },
+      dailySeries,
+      { recordTransactions: true },
+    );
+
+    const txs = drawdownExitRes.transactions ?? [];
+    expect(txs.length).toBeGreaterThanOrEqual(3);
+    expect(txs[0].type).toBe('buy');
+    expect(txs[0].reason).toBe('Initial Lump Sum');
+    expect(txs.some((t) => t.type === 'sell' && t.reason.includes('ATH Drawdown Exit'))).toBe(true);
+    expect(txs.some((t) => t.type === 'buy' && t.reason.includes('Re-Entry'))).toBe(true);
+    for (const tx of txs) {
+      expect(tx.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(tx.amountNominal).toBeGreaterThan(0);
+      expect(tx.sp500Close).toBeGreaterThan(0);
+    }
+
+    const dipBuyRes = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 6,
+        marketTimingStrategy: 'dip_buy_ath_sell',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    const dipTxs = dipBuyRes.transactions ?? [];
+    expect(dipTxs.some((t) => t.type === 'buy' && t.reason.startsWith('Dip Buy'))).toBe(true);
   });
 });

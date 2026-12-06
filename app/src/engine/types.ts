@@ -97,7 +97,7 @@ export interface SimulationParams {
   horizonYears: number;
   province: ProvinceCode;
   filingStatus: FilingStatus;
-  nonRegInitialAcbPct: number;
+  nonRegUnrealizedGainPct: number;
   cppOasAnnualCad: number;
   cppOasStartYear: number;
 
@@ -157,6 +157,16 @@ export interface MonthlySnapshot {
   portfolioRealDrawdown: number;
 }
 
+export interface TradeTransaction {
+  type: 'buy' | 'sell';
+  date: string;
+  ym: string;
+  amountNominal: number;
+  amountReal: number;
+  sp500Close: number;
+  reason: string;
+}
+
 export interface CohortResult {
   startYm: string;
   startYear: number;
@@ -176,6 +186,7 @@ export interface CohortResult {
   longestUnderwaterMonths: number;
   totalWithdrawnReal: number;
   snapshots: MonthlySnapshot[];
+  transactions?: TradeTransaction[];
 }
 
 export interface GauntletSummary {

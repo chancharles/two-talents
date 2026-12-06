@@ -108,7 +108,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
     horizonYears: readFiniteNumber(obj, 'horizonYears'),
     province: readEnumValue<ProvinceCode>(obj, 'province', PROVINCE_CODES),
     filingStatus: readEnumValue<FilingStatus>(obj, 'filingStatus', FILING_STATUSES),
-    nonRegInitialAcbPct: readFiniteNumber(obj, 'nonRegInitialAcbPct'),
+    nonRegUnrealizedGainPct: readFiniteNumber(obj, 'nonRegUnrealizedGainPct'),
     cppOasAnnualCad: readFiniteNumber(obj, 'cppOasAnnualCad'),
     cppOasStartYear: readFiniteNumber(obj, 'cppOasStartYear'),
 

@@ -15,7 +15,7 @@ describe('simulation.config.json loader & validator', () => {
     expect(INITIAL_SIMULATION_PARAMS.withdrawalOrder).toEqual(['non_reg', 'rrsp', 'tfsa']);
     expect(INITIAL_SIMULATION_PARAMS.province).toBe('ON');
     expect(INITIAL_SIMULATION_PARAMS.filingStatus).toBe('couple');
-    expect(INITIAL_SIMULATION_PARAMS.nonRegInitialAcbPct).toBe(0.5);
+    expect(INITIAL_SIMULATION_PARAMS.nonRegUnrealizedGainPct).toBe(0);
   });
 
   it('loads federal and all provincial tax brackets from simulation.config.json', () => {
@@ -158,7 +158,7 @@ describe('simulation.config.json loader & validator', () => {
     ).toThrow(/withdrawalOrder/);
   });
 
-  it('validates province, filingStatus, and nonRegInitialAcbPct', () => {
+  it('validates province, filingStatus, and nonRegUnrealizedGainPct', () => {
     expect(() =>
       parseSimulationParams({
         ...INITIAL_SIMULATION_PARAMS,
@@ -176,8 +176,8 @@ describe('simulation.config.json loader & validator', () => {
     expect(() =>
       parseSimulationParams({
         ...INITIAL_SIMULATION_PARAMS,
-        nonRegInitialAcbPct: Number.NaN,
+        nonRegUnrealizedGainPct: Number.NaN,
       }),
-    ).toThrow(/nonRegInitialAcbPct/);
+    ).toThrow(/nonRegUnrealizedGainPct/);
   });
 });

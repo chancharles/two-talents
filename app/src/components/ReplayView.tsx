@@ -10,7 +10,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertCircle, Calendar, TrendingDown } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calendar,
+  TrendingDown,
+} from 'lucide-react';
 import { CRISIS_PRESETS, findIndexByYm } from '../engine/sp500';
 import { simulateCohort } from '../engine/simulator';
 import type { DailyPoint, MonthlyPoint, SimulationParams } from '../engine/types';
@@ -43,7 +49,10 @@ export function ReplayView({
   );
 
   const cohort = useMemo(
-    () => simulateCohort(series, startIdx, params, dailySeries),
+    () =>
+      simulateCohort(series, startIdx, params, dailySeries, {
+        recordTransactions: true,
+      }),
     [series, startIdx, params, dailySeries],
   );
 
@@ -62,6 +71,19 @@ export function ReplayView({
     }
     return map;
   }, [nasdaqSeries]);
+
+  const nasdaqDailyByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!nasdaqDailySeries) return map;
+    for (const pt of nasdaqDailySeries) {
+      map.set(pt.date, pt.close);
+    }
+    return map;
+  }, [nasdaqDailySeries]);
+
+  const transactions = cohort.transactions ?? [];
+  const buyCount = transactions.filter((t) => t.type === 'buy').length;
+  const sellCount = transactions.filter((t) => t.type === 'sell').length;
 
   // Sample quarterly or every 3 months for crisp chart rendering (keep month 0 & final month)
   const chartData = useMemo(() => {
@@ -366,6 +388,103 @@ export function ReplayView({
               />
             </AreaChart>
           </ResponsiveContainer>
+        </div>
+
+        {/* Buy & Sell Transactions */}
+        <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Buy &amp; Sell Transactions ({transactions.length})
+            </h5>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-medium">
+                <ArrowDownLeft className="w-3 h-3" />
+                {buyCount} {buyCount === 1 ? 'Buy' : 'Buys'}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 font-medium">
+                <ArrowUpRight className="w-3 h-3" />
+                {sellCount} {sellCount === 1 ? 'Sell' : 'Sells'}
+              </span>
+            </div>
+          </div>
+
+          {transactions.length === 0 ? (
+            <p className="text-xs text-slate-500 py-2">
+              No buy or sell transactions occurred under the current deployment and market-timing rules.
+            </p>
+          ) : (
+            <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-950 border-b border-slate-800 text-[11px] text-slate-400">
+                  <tr>
+                    <th className="py-2 px-3">Type</th>
+                    <th className="py-2 px-3">Date</th>
+                    <th className="py-2 px-3">Event / Rule</th>
+                    <th className="py-2 px-3 text-right">
+                      Amount ({realMode ? 'Real' : 'Nominal'})
+                    </th>
+                    <th className="py-2 px-3 text-right">S&amp;P 500</th>
+                    <th className="py-2 px-3 text-right">NASDAQ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                  {transactions.map((tx, idx) => {
+                    const ndxClose =
+                      nasdaqDailyByDate.get(tx.date) ?? nasdaqByYm.get(tx.ym)?.close ?? null;
+                    const isBuy = tx.type === 'buy';
+                    return (
+                      <tr
+                        key={`${tx.date}-${tx.type}-${idx}`}
+                        className="hover:bg-slate-900/60"
+                      >
+                        <td className="py-2 px-3">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
+                              isBuy
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                            }`}
+                          >
+                            {isBuy ? (
+                              <ArrowDownLeft className="w-3 h-3" />
+                            ) : (
+                              <ArrowUpRight className="w-3 h-3" />
+                            )}
+                            {isBuy ? 'Buy' : 'Sell'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap">
+                          {tx.date}
+                        </td>
+                        <td className="py-2 px-3 text-slate-300">{tx.reason}</td>
+                        <td
+                          className={`py-2 px-3 text-right font-semibold whitespace-nowrap ${
+                            isBuy ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          {formatCad(realMode ? tx.amountReal : tx.amountNominal)}
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-200 whitespace-nowrap">
+                          {tx.sp500Close.toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </td>
+                        <td className="py-2 px-3 text-right text-purple-300/90 whitespace-nowrap">
+                          {ndxClose !== null
+                            ? ndxClose.toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })
+                            : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
 

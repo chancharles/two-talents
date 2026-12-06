@@ -15,9 +15,14 @@ import type {
   MonthlySnapshot,
   SimulationParams,
   StrategyComparisonRow,
+  TradeTransaction,
   YearStrategyResult,
   YearStrategySummary,
 } from './types';
+
+export interface SimulateCohortOptions {
+  recordTransactions?: boolean;
+}
 
 export const DEFAULT_PARAMS: SimulationParams = INITIAL_SIMULATION_PARAMS;
 
@@ -29,11 +34,26 @@ function initAccountBalances(params: SimulationParams): Record<AccountType, numb
   };
 }
 
+export function isCashStartStrategy(
+  params: Pick<SimulationParams, 'deploymentStrategy' | 'marketTimingStrategy'>,
+): boolean {
+  return (
+    params.marketTimingStrategy === 'dip_buy_ath_sell' ||
+    params.deploymentStrategy === 'all_cash' ||
+    params.deploymentStrategy === 'dca' ||
+    params.deploymentStrategy === 'drawdown_tranches'
+  );
+}
+
 function initNonRegAcb(
   nonRegBalance: number,
   params: SimulationParams,
 ): number {
-  return nonRegBalance * Math.max(0, Math.min(1, params.nonRegInitialAcbPct));
+  if (isCashStartStrategy(params)) {
+    return nonRegBalance;
+  }
+  const gainPct = Math.max(0, Math.min(1, params.nonRegUnrealizedGainPct));
+  return nonRegBalance * (1 - gainPct);
 }
 
 function scaleAccountBalances(
@@ -57,7 +77,13 @@ function deployDrawdownExitTranche(
   undeployedCash: number,
   targetEqWeight: number,
   tranchesRemaining: number,
-): { equities: number; bonds: number; undeployedCash: number; nextRemaining: number } {
+): {
+  equities: number;
+  bonds: number;
+  undeployedCash: number;
+  nextRemaining: number;
+  deployedAmt: number;
+} {
   const remaining = Math.max(1, Math.round(tranchesRemaining));
   const deployAmt = remaining <= 1 ? undeployedCash : undeployedCash / remaining;
   const clampedEq = Math.max(0, Math.min(1, targetEqWeight));
@@ -66,6 +92,7 @@ function deployDrawdownExitTranche(
     bonds: bonds + deployAmt * (1 - clampedEq),
     undeployedCash: Math.max(0, undeployedCash - deployAmt),
     nextRemaining: remaining - 1,
+    deployedAmt: deployAmt,
   };
 }
 
@@ -142,6 +169,7 @@ function applyDipBuyAthSell(
   bonds: number,
   undeployedCash: number,
   prevState: DipBuyAthSellState,
+  onTrade?: (type: 'buy' | 'sell', amountNominal: number, reason: string) => void,
 ): {
   equities: number;
   bonds: number;
@@ -192,6 +220,10 @@ function applyDipBuyAthSell(
     equities += buyAmt * targetEqWeight;
     bonds += buyAmt * (1 - targetEqWeight);
     undeployedCash -= buyAmt;
+    if (onTrade && buyAmt > 0.01) {
+      const pctLabel = Math.round(Math.abs(DIP_BUY_THRESHOLDS[state.buyTier]) * 100);
+      onTrade('buy', buyAmt, `Dip Buy (-${pctLabel}% ATH)`);
+    }
     state.buyTier += 1;
   }
 
@@ -215,6 +247,10 @@ function applyDipBuyAthSell(
       equities *= 1 - ratio;
       bonds *= 1 - ratio;
       undeployedCash += sellAmt;
+      if (onTrade && sellAmt > 0.01) {
+        const pctLabel = Math.round(ATH_SELL_THRESHOLDS[state.sellTier] * 100);
+        onTrade('sell', sellAmt, `ATH Take-Profit (+${pctLabel}%)`);
+      }
       state.sellTier += 1;
     }
     if (state.sellTier >= ATH_SELL_THRESHOLDS.length || equities + bonds <= 0.01) {
@@ -250,6 +286,7 @@ interface StepMonthContext {
   drawdownExitArmed: boolean;
   dipBuyAthSellState: DipBuyAthSellState;
   params: SimulationParams;
+  onTrade?: (type: 'buy' | 'sell', amountNominal: number, reason: string) => void;
 }
 
 interface StepMonthOutput {
@@ -280,6 +317,7 @@ function applyMonthlyDeployment(
   undeployedCash: number,
   tranchesTriggered: number,
   reentryRemaining: number,
+  onTrade?: (type: 'buy' | 'sell', amountNominal: number, reason: string) => void,
 ): { equities: number; undeployedCash: number; tranchesTriggered: number } {
   if (
     undeployedCash <= 0.01 ||
@@ -296,6 +334,9 @@ function applyMonthlyDeployment(
       monthOffset >= params.dcaMonths ? undeployedCash : undeployedCash / remainingMonths;
     equities += deployAmt;
     undeployedCash -= deployAmt;
+    if (onTrade && deployAmt > 0.01) {
+      onTrade('buy', deployAmt, 'DCA Tranche');
+    }
   } else if (params.deploymentStrategy === 'drawdown_tranches') {
     const thresholds = [-0.1, -0.2, -0.3];
     while (
@@ -307,6 +348,10 @@ function applyMonthlyDeployment(
       const accelAmt = undeployedCash / remainingTranches;
       equities += accelAmt;
       undeployedCash -= accelAmt;
+      if (onTrade && accelAmt > 0.01) {
+        const pctLabel = Math.round(Math.abs(thresholds[tranchesTriggered]) * 100);
+        onTrade('buy', accelAmt, `Dip Accel (-${pctLabel}%)`);
+      }
       tranchesTriggered += 1;
     }
     // Smooth monthly DCA over remaining dcaMonths so there is no end-of-window cliff
@@ -318,10 +363,17 @@ function applyMonthlyDeployment(
           : undeployedCash / remainingMonths;
       equities += dcaSlice;
       undeployedCash -= dcaSlice;
+      if (onTrade && dcaSlice > 0.01) {
+        onTrade('buy', dcaSlice, 'DCA Tranche');
+      }
     }
   } else {
+    const deployAmt = undeployedCash;
     equities += undeployedCash;
     undeployedCash = 0;
+    if (onTrade && deployAmt > 0.01) {
+      onTrade('buy', deployAmt, 'Deploy Cash');
+    }
   }
 
   return { equities, undeployedCash, tranchesTriggered };
@@ -618,8 +670,15 @@ function applyMonthlyCashflowsAndRebalance(input: {
   };
 }
 
+function getInitialBuyReason(params: SimulationParams): string {
+  if (params.deploymentStrategy === 'glidepath') return 'Initial Glidepath';
+  if (params.deploymentStrategy === 'drawdown_tranches') return 'Initial Tranche + Bonds';
+  if (params.deploymentStrategy === 'dca') return 'Initial Bond Allocation';
+  return 'Initial Lump Sum';
+}
+
 function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
-  const { params, point, monthOffset } = ctx;
+  const { params, point, monthOffset, onTrade } = ctx;
   let {
     equities,
     bonds,
@@ -680,6 +739,13 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
         bonds = deployed.bonds;
         undeployedCash = deployed.undeployedCash;
         reentrySpreadRemaining = deployed.nextRemaining;
+        if (onTrade && deployed.deployedAmt > 0.01) {
+          onTrade(
+            'buy',
+            deployed.deployedAmt,
+            params.drawdownExitSpreadMonths > 1 ? 'Re-Entry Tranche' : 'Re-Entry Buy',
+          );
+        }
         if (reentrySpreadRemaining === 0) {
           drawdownExitArmed = point.marketDrawdown > exitThreshold;
         }
@@ -697,6 +763,9 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       bonds = deployed.bonds;
       undeployedCash = deployed.undeployedCash;
       reentrySpreadRemaining = deployed.nextRemaining;
+      if (onTrade && deployed.deployedAmt > 0.01) {
+        onTrade('buy', deployed.deployedAmt, 'Re-Entry Tranche');
+      }
       if (reentrySpreadRemaining === 0) {
         drawdownExitArmed = point.marketDrawdown > exitThreshold;
       }
@@ -705,9 +774,14 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
         drawdownExitArmed = true;
       }
       if (drawdownExitArmed && point.marketDrawdown <= exitThreshold) {
-        undeployedCash += equities + bonds;
+        const exitAmt = equities + bonds;
+        undeployedCash += exitAmt;
         equities = 0;
         bonds = 0;
+        if (onTrade && exitAmt > 0.01) {
+          const dropPct = Math.round(Math.abs(params.drawdownExitDropPct) * 100);
+          onTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)`);
+        }
         reentryMonthsRemaining = Math.max(1, Math.round(params.drawdownExitReentryMonths));
         reentrySpreadRemaining = 0;
         drawdownExitArmed = false;
@@ -724,6 +798,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       bonds,
       undeployedCash,
       dipBuyAthSellState,
+      onTrade,
     );
     equities = updated.equities;
     bonds = updated.bonds;
@@ -740,6 +815,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     undeployedCash,
     tranchesTriggered,
     reentryMonthsRemaining + reentrySpreadRemaining,
+    onTrade,
   );
   equities = deployed.equities;
   undeployedCash = deployed.undeployedCash;
@@ -838,10 +914,12 @@ function simulateCohortDaily(
   startIdx: number,
   params: SimulationParams,
   dailySeries: DailyPoint[],
+  options?: SimulateCohortOptions,
 ): CohortResult {
   const startPoint = series[startIdx];
   const dailyStartIdx = findDailyMonthEndIndex(dailySeries, startPoint.ym);
   const startDay = dailySeries[dailyStartIdx] ?? {
+    date: startPoint.ym,
     close: startPoint.close,
     ath: startPoint.ath,
     marketDrawdown: startPoint.marketDrawdown,
@@ -856,6 +934,21 @@ function simulateCohortDaily(
   let accountBalances = initAccountBalances(params);
   let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
   let ytdTaxableIncomeReal = 0;
+
+  const recordTx = Boolean(options?.recordTransactions);
+  const transactions: TradeTransaction[] | undefined = recordTx ? [] : undefined;
+  if (transactions && equities + bonds > 0.01) {
+    const initAmt = equities + bonds;
+    transactions.push({
+      type: 'buy',
+      date: startDay.date,
+      ym: startPoint.ym,
+      amountNominal: initAmt,
+      amountReal: initAmt,
+      sp500Close: startDay.close,
+      reason: getInitialBuyReason(params),
+    });
+  }
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -943,6 +1036,26 @@ function simulateCohortDaily(
     }
     const localDrawdown = localPeakSp500 > 0 ? day.close / localPeakSp500 - 1 : 0;
 
+    // Track daily extremes before month-end cashflows
+    const cpiFactorDaily = Math.pow(
+      1 + params.inflationRate,
+      (monthOffset + dayInMonth / daysInMonth) / 12,
+    );
+    const recordDailyTrade = transactions
+      ? (type: 'buy' | 'sell', amountNominal: number, reason: string) => {
+          if (amountNominal <= 0.01) return;
+          transactions.push({
+            type,
+            date: day.date,
+            ym: day.ym,
+            amountNominal,
+            amountReal: amountNominal / cpiFactorDaily,
+            sp500Close: day.close,
+            reason,
+          });
+        }
+      : undefined;
+
     // Daily Market Timing evaluation
     const approxMonthOffset = monthOffset + (day.isMonthEnd ? 1 : dayInMonth / daysInMonth);
     if (params.marketTimingStrategy === 'drawdown_exit') {
@@ -962,6 +1075,13 @@ function simulateCohortDaily(
           bonds = deployed.bonds;
           undeployedCash = deployed.undeployedCash;
           reentrySpreadMonthsRemaining = deployed.nextRemaining;
+          if (recordDailyTrade && deployed.deployedAmt > 0.01) {
+            recordDailyTrade(
+              'buy',
+              deployed.deployedAmt,
+              params.drawdownExitSpreadMonths > 1 ? 'Re-Entry Tranche' : 'Re-Entry Buy',
+            );
+          }
           if (reentrySpreadMonthsRemaining > 0) {
             reentrySpreadDaysUntilNext = 21;
           } else {
@@ -983,6 +1103,9 @@ function simulateCohortDaily(
           bonds = deployed.bonds;
           undeployedCash = deployed.undeployedCash;
           reentrySpreadMonthsRemaining = deployed.nextRemaining;
+          if (recordDailyTrade && deployed.deployedAmt > 0.01) {
+            recordDailyTrade('buy', deployed.deployedAmt, 'Re-Entry Tranche');
+          }
           if (reentrySpreadMonthsRemaining > 0) {
             reentrySpreadDaysUntilNext = 21;
           } else {
@@ -994,9 +1117,14 @@ function simulateCohortDaily(
           drawdownExitArmed = true;
         }
         if (drawdownExitArmed && day.marketDrawdown <= exitThreshold) {
-          undeployedCash += equities + bonds;
+          const exitAmt = equities + bonds;
+          undeployedCash += exitAmt;
           equities = 0;
           bonds = 0;
+          if (recordDailyTrade && exitAmt > 0.01) {
+            const dropPct = Math.round(Math.abs(params.drawdownExitDropPct) * 100);
+            recordDailyTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)`);
+          }
           reentryDaysRemaining = Math.max(
             1,
             Math.round(params.drawdownExitReentryMonths * 21),
@@ -1017,6 +1145,7 @@ function simulateCohortDaily(
         bonds,
         undeployedCash,
         dipBuyAthSellState,
+        recordDailyTrade,
       );
       equities = updated.equities;
       bonds = updated.bonds;
@@ -1034,11 +1163,6 @@ function simulateCohortDaily(
       }
     }
 
-    // Track daily extremes before month-end cashflows
-    const cpiFactorDaily = Math.pow(
-      1 + params.inflationRate,
-      (monthOffset + dayInMonth / daysInMonth) / 12,
-    );
     const totalRealDaily =
       (equities + bonds + cashReserve + undeployedCash) / cpiFactorDaily;
     if (totalRealDaily > realPeak) {
@@ -1070,6 +1194,7 @@ function simulateCohortDaily(
         undeployedCash,
         tranchesTriggered,
         reentryDaysRemaining + reentrySpreadMonthsRemaining,
+        recordDailyTrade,
       );
       equities = deployed.equities;
       undeployedCash = deployed.undeployedCash;
@@ -1150,6 +1275,7 @@ function simulateCohortDaily(
     longestUnderwaterMonths,
     totalWithdrawnReal,
     snapshots,
+    ...(transactions ? { transactions } : {}),
   };
 }
 
@@ -1158,9 +1284,10 @@ export function simulateCohort(
   startIdx: number,
   params: SimulationParams,
   dailySeries?: DailyPoint[],
+  options?: SimulateCohortOptions,
 ): CohortResult {
   if (params.simulationGranularity === 'daily' && dailySeries && dailySeries.length > 0) {
-    return simulateCohortDaily(series, startIdx, params, dailySeries);
+    return simulateCohortDaily(series, startIdx, params, dailySeries, options);
   }
 
   const startPoint = series[startIdx];
@@ -1177,6 +1304,21 @@ export function simulateCohort(
   let accountBalances = initAccountBalances(params);
   let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
   let ytdTaxableIncomeReal = 0;
+
+  const recordTx = Boolean(options?.recordTransactions);
+  const transactions: TradeTransaction[] | undefined = recordTx ? [] : undefined;
+  if (transactions && equities + bonds > 0.01) {
+    const initAmt = equities + bonds;
+    transactions.push({
+      type: 'buy',
+      date: startPoint.ym,
+      ym: startPoint.ym,
+      amountNominal: initAmt,
+      amountReal: initAmt,
+      sp500Close: startPoint.close,
+      reason: getInitialBuyReason(params),
+    });
+  }
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -1225,6 +1367,7 @@ export function simulateCohort(
 
   for (let m = 1; m <= simMonths; m += 1) {
     const point = series[startIdx + m];
+    const cpiFactor = Math.pow(1 + params.inflationRate, m / 12);
     const out = stepSingleMonth({
       monthOffset: m,
       point,
@@ -1244,6 +1387,20 @@ export function simulateCohort(
       drawdownExitArmed,
       dipBuyAthSellState,
       params,
+      onTrade: transactions
+        ? (type, amountNominal, reason) => {
+            if (amountNominal <= 0.01) return;
+            transactions.push({
+              type,
+              date: point.ym,
+              ym: point.ym,
+              amountNominal,
+              amountReal: amountNominal / cpiFactor,
+              sp500Close: point.close,
+              reason,
+            });
+          }
+        : undefined,
     });
 
     equities = out.equities;
@@ -1314,6 +1471,7 @@ export function simulateCohort(
     longestUnderwaterMonths,
     totalWithdrawnReal,
     snapshots,
+    ...(transactions ? { transactions } : {}),
   };
 }
 
