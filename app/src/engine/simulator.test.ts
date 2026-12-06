@@ -1,0 +1,679 @@
+import { describe, expect, it } from 'vitest';
+import sp500Raw from '../../../data/sp500.json';
+import { buildDailySeries, buildMonthlySeries, findIndexByYm } from './sp500';
+import {
+  buildDeploymentCombinationConfigs,
+  compareStrategies,
+  DEFAULT_PARAMS,
+  evaluateStrategiesForYear,
+  getAvailableStartYears,
+  initBlindGame,
+  runHistoricalGauntlet,
+  simulateCohort,
+  stepBlindGameYear,
+} from './simulator';
+import type { DailyPoint, MonthlyPoint, RawSp500File } from './types';
+
+function loadRealDataset(): RawSp500File {
+  return sp500Raw as RawSp500File;
+}
+
+describe('S&P 500 Simulation Engine', () => {
+  const raw = loadRealDataset();
+  const series = buildMonthlySeries(raw);
+
+  it('resamples daily data into clean monthly closes from 1927-12 to 2026-11', () => {
+    expect(series.length).toBeGreaterThan(1180);
+    expect(series[0].ym).toBe('1927-12');
+    expect(series[series.length - 1].ym).toBe('2026-11');
+    for (const pt of series) {
+      expect(Number.isFinite(pt.close)).toBe(true);
+      expect(pt.close).toBeGreaterThan(0);
+      expect(Number.isFinite(pt.priceReturn)).toBe(true);
+      expect(pt.marketDrawdown).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it('adjusting for reinvested dividends materially improves 40-year ending wealth', () => {
+    const idx1966 = findIndexByYm(series, '1966-01');
+    const noDiv = simulateCohort(series, idx1966, {
+      ...DEFAULT_PARAMS,
+      dividendYield: 0,
+    });
+    const withDiv = simulateCohort(series, idx1966, {
+      ...DEFAULT_PARAMS,
+      dividendYield: 0.02,
+    });
+
+    expect(noDiv.isPartial).toBe(false);
+    expect(withDiv.isPartial).toBe(false);
+    expect(withDiv.endingTotalReal).toBeGreaterThan(noDiv.endingTotalReal);
+  });
+
+  it('runs all complete 40-year rolling cohorts (1928-1986) and compares strategies', () => {
+    const gauntlet = runHistoricalGauntlet(series, DEFAULT_PARAMS);
+    expect(gauntlet.totalCompleteCount).toBe(59); // 1928..1986 inclusive
+    expect(gauntlet.partialCohorts.length).toBeGreaterThan(30);
+    expect(gauntlet.survivalRate).toBeGreaterThan(0.8);
+
+    const rows = compareStrategies(series, DEFAULT_PARAMS);
+    expect(rows.length).toBe(7);
+    for (const row of rows) {
+      expect(row.totalCompleteCount).toBe(59);
+      expect(Number.isFinite(row.medianEndingReal)).toBe(true);
+    }
+  });
+
+  it('supports spend-first vs dynamic volatility bucket reserve mechanics', () => {
+    const idx1929 = findIndexByYm(series, '1929-09');
+    const spendFirst = simulateCohort(series, idx1929, {
+      ...DEFAULT_PARAMS,
+      withdrawalStrategy: 'fixed',
+      cashReserveMode: 'spend_first',
+    });
+    const dynamicBucket = simulateCohort(series, idx1929, {
+      ...DEFAULT_PARAMS,
+      withdrawalStrategy: 'cash_bucket',
+      cashReserveMode: 'dynamic_bucket',
+    });
+
+    // After 24 months of 1929 crash, spend_first must have drawn down cash reserve substantially
+    expect(spendFirst.snapshots[24].cashReserveNominal).toBeLessThan(
+      DEFAULT_PARAMS.cashReserveCad,
+    );
+    expect(dynamicBucket.snapshots[24].fundingSource).toBe('cash_reserve');
+  });
+
+  it('steps Blind Survival Game cleanly through 40 years and reveals the era', () => {
+    let game = initBlindGame(series, DEFAULT_PARAMS, 'crash_only', 42);
+    expect(game.finished).toBe(false);
+    expect(game.currentYear).toBe(0);
+
+    for (let y = 0; y < 40 && !game.finished; y += 1) {
+      game = stepBlindGameYear(game, series, {
+        fundingSource: 'auto',
+        spendingScale: 1.0,
+        rebalance: true,
+      });
+    }
+
+    expect(game.finished).toBe(true);
+    expect(game.snapshots.length).toBeGreaterThan(10);
+    expect(game.eraLabel).toContain(game.startYm);
+  });
+
+  it('smoothly deploys drawdown_tranches via DCA + dip acceleration over custom dcaMonths', () => {
+    const idx1995 = findIndexByYm(series, '1995-01');
+    const win12 = simulateCohort(series, idx1995, {
+      ...DEFAULT_PARAMS,
+      deploymentStrategy: 'drawdown_tranches',
+      dcaMonths: 12,
+    });
+    const win36 = simulateCohort(series, idx1995, {
+      ...DEFAULT_PARAMS,
+      deploymentStrategy: 'drawdown_tranches',
+      dcaMonths: 36,
+    });
+
+    // Smooth deployment each month with no end-of-window cliff
+    expect(win12.snapshots[6].undeployedCashNominal).toBeGreaterThan(0);
+    expect(win12.snapshots[6].undeployedCashNominal).toBeLessThan(
+      win12.snapshots[0].undeployedCashNominal,
+    );
+    expect(win12.snapshots[12].undeployedCashNominal).toBeLessThan(1);
+
+    expect(win36.snapshots[12].undeployedCashNominal).toBeGreaterThan(0);
+    expect(win36.snapshots[36].undeployedCashNominal).toBeLessThan(1);
+
+    const init20 = simulateCohort(series, idx1995, {
+      ...DEFAULT_PARAMS,
+      deploymentStrategy: 'drawdown_tranches',
+      drawdownTranchesInitialPct: 0.2,
+    });
+    const init70 = simulateCohort(series, idx1995, {
+      ...DEFAULT_PARAMS,
+      deploymentStrategy: 'drawdown_tranches',
+      drawdownTranchesInitialPct: 0.7,
+    });
+    const equityTarget = init20.startingInvestableCad * DEFAULT_PARAMS.equityTargetPct;
+    expect(init20.snapshots[0].equitiesNominal).toBeCloseTo(equityTarget * 0.2, 2);
+    expect(init20.snapshots[0].undeployedCashNominal).toBeCloseTo(equityTarget * 0.8, 2);
+    expect(init70.snapshots[0].equitiesNominal).toBeCloseTo(equityTarget * 0.7, 2);
+    expect(init70.snapshots[0].undeployedCashNominal).toBeCloseTo(equityTarget * 0.3, 2);
+  });
+
+  it('sells all equities & bonds on -10% ATH drop, waits N months, buys back, and re-arms above -10%', () => {
+    // Synthetic series:
+    // m0: 100 (ATH=100, dd=0)
+    // m1: 89  (ATH=100, dd=-11% -> triggers sell, waits 3 months: m2, m3, m4)
+    // m2: 85  (dd=-15% -> waiting: 2 left)
+    // m3: 86  (dd=-14% -> waiting: 1 left)
+    // m4: 88  (dd=-12% -> waiting: 0 -> buys back at m4, still below -10% so NOT armed yet)
+    // m5: 85  (dd=-15% -> still not armed, stays invested)
+    // m6: 95  (dd=-5%  -> above -10%, re-arms)
+    // m7: 89  (dd=-11% -> triggers second sell!)
+    const closes = [100, 89, 85, 86, 88, 85, 95, 89, 90, 91, 92, 93, 94];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const res = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      deploymentStrategy: 'lump_sum',
+      withdrawalStrategy: 'fixed',
+      marketTimingStrategy: 'drawdown_exit',
+      drawdownExitReentryMonths: 3,
+      rebalanceMode: 'none',
+    });
+
+    // Month 1: -11% triggers full exit into undeployedCash
+    expect(res.snapshots[1].equitiesNominal).toBe(0);
+    expect(res.snapshots[1].bondsNominal).toBe(0);
+    expect(res.snapshots[1].undeployedCashNominal).toBeGreaterThan(0);
+
+    // Months 2 & 3: still waiting in cash
+    expect(res.snapshots[2].equitiesNominal).toBe(0);
+    expect(res.snapshots[2].undeployedCashNominal).toBeGreaterThan(0);
+    expect(res.snapshots[3].equitiesNominal).toBe(0);
+    expect(res.snapshots[3].undeployedCashNominal).toBeGreaterThan(0);
+
+    // Month 4: buys back everything at target equity/bond allocation
+    expect(res.snapshots[4].undeployedCashNominal).toBe(0);
+    expect(res.snapshots[4].equitiesNominal).toBeGreaterThan(0);
+    expect(res.snapshots[4].bondsNominal).toBeGreaterThan(0);
+
+    // Month 5: still below -10% ATH (-15%), not armed yet so stays invested
+    expect(res.snapshots[5].equitiesNominal).toBeGreaterThan(0);
+    expect(res.snapshots[5].undeployedCashNominal).toBe(0);
+
+    // Month 6: recovers to -5% (re-arms), stays invested
+    expect(res.snapshots[6].equitiesNominal).toBeGreaterThan(0);
+    expect(res.snapshots[6].undeployedCashNominal).toBe(0);
+
+    // Month 7: drops to -11% again, triggers second exit
+    expect(res.snapshots[7].equitiesNominal).toBe(0);
+    expect(res.snapshots[7].bondsNominal).toBe(0);
+    expect(res.snapshots[7].undeployedCashNominal).toBeGreaterThan(0);
+  });
+
+  it('triggers drawdown_exit on historical S&P 500 crashes and varies with reentry months', () => {
+    const idx2020 = findIndexByYm(series, '2020-02');
+    const wait3 = simulateCohort(series, idx2020, {
+      ...DEFAULT_PARAMS,
+      marketTimingStrategy: 'drawdown_exit',
+      drawdownExitReentryMonths: 3,
+    });
+    const wait18 = simulateCohort(series, idx2020, {
+      ...DEFAULT_PARAMS,
+      marketTimingStrategy: 'drawdown_exit',
+      drawdownExitReentryMonths: 18,
+    });
+
+    // 2020-03 (month 1) dropped >10% from 2020-02 peak, so month 1 must exit to cash
+    expect(wait3.snapshots[1].equitiesNominal).toBe(0);
+    expect(wait3.snapshots[1].bondsNominal).toBe(0);
+    expect(wait3.snapshots[1].undeployedCashNominal).toBeGreaterThan(0);
+
+    // Wait 3 months buys back at month 4, wait 18 months is still in cash at month 4
+    expect(wait3.snapshots[4].undeployedCashNominal).toBe(0);
+    expect(wait3.snapshots[4].equitiesNominal).toBeGreaterThan(0);
+    expect(wait18.snapshots[4].equitiesNominal).toBe(0);
+    expect(wait18.snapshots[4].undeployedCashNominal).toBeGreaterThan(0);
+
+    expect(wait3.endingTotalReal).not.toBe(wait18.endingTotalReal);
+  });
+
+  it('dip_buy_ath_sell sits in cash, buys 20/40/40 on -15/-30/-40% ATH drops without double-buying, and sells 20/30/all above pre-dip ATH', () => {
+    // 0% cash/bond/div yield so ratios are exact
+    // m0: 100 (ATH=100) -> 100% cash
+    // m1: 90 (-10%) -> still 100% cash
+    // m2: 85 (-15%) -> buy 20% (80% cash)
+    // m3: 95 (-5%)  -> bounce, still 80% cash
+    // m4: 85 (-15%) -> retest -15%, must NOT double-buy (still 80% cash)
+    // m5: 70 (-30%) -> buy 40% of starting cash (40% cash left)
+    // m6: 60 (-40%) -> buy remaining 40% (0% cash left)
+    // m7: 115 (+15% above 100) -> sell 20% of invested balance into cash
+    // m8: 130 (+30% above 100) -> sell 30% of invested balance when selling began (50% invested left)
+    // m9: 140 (+40% above 100) -> sell everything into cash, cycle resets with ATH=140
+    // m10: 145 (new ATH=145) -> stays 100% cash
+    const closes = [100, 90, 85, 95, 85, 70, 60, 115, 130, 140, 145, 145, 145];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const res = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      mer: 0,
+      equityTargetPct: 0.75,
+      rebalanceMode: 'none',
+      marketTimingStrategy: 'dip_buy_ath_sell',
+    });
+
+    const total = res.startingInvestableCad;
+    // m0 & m1: 100% undeployed cash
+    expect(res.snapshots[0].undeployedCashNominal).toBeCloseTo(total, 2);
+    expect(res.snapshots[1].undeployedCashNominal).toBeCloseTo(total, 2);
+    // m2: -15% -> 20% deployed (into 75% eq / 25% bond), 80% cash
+    expect(res.snapshots[2].undeployedCashNominal).toBeCloseTo(total * 0.8, 2);
+    expect(res.snapshots[2].equitiesNominal).toBeCloseTo(total * 0.2 * 0.75, 2);
+    expect(res.snapshots[2].bondsNominal).toBeCloseTo(total * 0.2 * 0.25, 2);
+    // m4: retest -15% -> no double buy
+    expect(res.snapshots[4].undeployedCashNominal).toBeCloseTo(total * 0.8, 2);
+    // m5: -30% -> 40% more deployed, 40% cash left
+    expect(res.snapshots[5].undeployedCashNominal).toBeCloseTo(total * 0.4, 2);
+    // m6: -40% -> remaining 40% deployed, 0% cash left
+    expect(res.snapshots[6].undeployedCashNominal).toBeCloseTo(0, 2);
+    // m7: +15% -> sell 20% of invested balance
+    const investedM7Before =
+      res.snapshots[7].equitiesNominal +
+      res.snapshots[7].bondsNominal +
+      res.snapshots[7].undeployedCashNominal;
+    expect(res.snapshots[7].undeployedCashNominal).toBeCloseTo(investedM7Before * 0.2, 1);
+    // m9: +40% -> sell everything
+    expect(res.snapshots[9].equitiesNominal).toBe(0);
+    expect(res.snapshots[9].bondsNominal).toBe(0);
+    expect(res.snapshots[9].undeployedCashNominal).toBeGreaterThan(0);
+    // m10: new ATH=145 -> stays 100% cash
+    expect(res.snapshots[10].equitiesNominal).toBe(0);
+    expect(res.snapshots[10].bondsNominal).toBe(0);
+  });
+
+  it('dip_buy_ath_sell triggers multiple thresholds in one step and resets cycle on partial sell + new crash', () => {
+    // m0: 100 (ATH=100)
+    // m1: 65 (-35% in one step -> triggers both -15% (20%) and -30% (40%) = 60% deployed, 40% cash)
+    // m2: 120 (+20% above 100, new ATH=120 -> triggers +15% sell (20% of invested))
+    // m3: 102 (-15% from new ATH 120 -> starts fresh buy cycle, invests 20% of current cash)
+    // m4: 170 (+41.7% above 120 -> triggers +30% and +40% sell -> sells everything)
+    const closes = [100, 65, 120, 102, 170, 170, 170, 170, 170, 170, 170, 170, 170];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const res = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      rebalanceMode: 'none',
+      marketTimingStrategy: 'dip_buy_ath_sell',
+    });
+
+    const total = res.startingInvestableCad;
+    // m1: 60% deployed, 40% cash
+    expect(res.snapshots[1].undeployedCashNominal).toBeCloseTo(total * 0.4, 2);
+    // m3: fresh buy cycle invests 20% of m2 cash, leaving 80% of m2 cash
+    expect(res.snapshots[3].undeployedCashNominal).toBeCloseTo(
+      res.snapshots[2].undeployedCashNominal * 0.8,
+      1,
+    );
+    // m4: +41.7% sells everything
+    expect(res.snapshots[4].equitiesNominal).toBe(0);
+    expect(res.snapshots[4].bondsNominal).toBe(0);
+    expect(res.snapshots[4].undeployedCashNominal).toBeGreaterThan(0);
+  });
+
+  it('buildDailySeries and daily simulation granularity catch intra-month dips and run full gauntlet', () => {
+    const dailySeries = buildDailySeries(raw);
+    expect(dailySeries.length).toBeGreaterThan(24000);
+    expect(dailySeries[0].marketDrawdown).toBeLessThanOrEqual(0);
+    expect(dailySeries.some((d) => d.isMonthEnd)).toBe(true);
+
+    // Synthetic intra-month -20% dip that recovers to -5% by month-end
+    const syntheticMonthly: MonthlyPoint[] = [
+      { ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, marketDrawdown: 0 },
+      { ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: -0.05, ath: 100, marketDrawdown: -0.05 },
+    ];
+    const syntheticDaily: DailyPoint[] = [
+      { date: '2000-01-31', ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, marketDrawdown: 0, isMonthEnd: true, daysInMonth: 1 },
+      { date: '2000-02-15', ym: '2000-02', year: 2000, month: 2, close: 80, priceReturn: -0.2, ath: 100, marketDrawdown: -0.2, isMonthEnd: false, daysInMonth: 2 },
+      { date: '2000-02-29', ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: 0.1875, ath: 100, marketDrawdown: -0.05, isMonthEnd: true, daysInMonth: 2 },
+    ];
+
+    const base = {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      marketTimingStrategy: 'dip_buy_ath_sell' as const,
+    };
+
+    const monthlyRes = simulateCohort(syntheticMonthly, 0, {
+      ...base,
+      simulationGranularity: 'monthly',
+    });
+    const dailyRes = simulateCohort(
+      syntheticMonthly,
+      0,
+      { ...base, simulationGranularity: 'daily' },
+      syntheticDaily,
+    );
+
+    // Monthly misses the intra-month -20% dip -> stays 100% cash
+    expect(monthlyRes.snapshots[1].equitiesNominal).toBe(0);
+    // Daily catches the -20% dip on 2000-02-15 -> buys 20%
+    expect(dailyRes.snapshots[1].equitiesNominal).toBeGreaterThan(0);
+
+    // Full daily gauntlet completes cleanly
+    const dailyGauntlet = runHistoricalGauntlet(
+      series,
+      { ...DEFAULT_PARAMS, simulationGranularity: 'daily' },
+      dailySeries,
+    );
+    expect(dailyGauntlet.totalCompleteCount).toBe(59);
+    expect(dailyGauntlet.survivalRate).toBeGreaterThan(0.7);
+  });
+
+  it('getAvailableStartYears and evaluateStrategiesForYear rank surviving strategies by resulting wealth', () => {
+    const years = getAvailableStartYears(series);
+    expect(years[0]).toBe(1928);
+    expect(years[years.length - 1]).toBe(2025);
+
+    const configs = buildDeploymentCombinationConfigs(DEFAULT_PARAMS);
+    expect(configs.length).toBe(11);
+    for (const cfg of configs) {
+      expect(cfg.params.simulationGranularity).toBe(DEFAULT_PARAMS.simulationGranularity);
+    }
+
+    // Complete cohort (1966)
+    const summary1966 = evaluateStrategiesForYear(series, 1966, DEFAULT_PARAMS);
+    expect(summary1966.year).toBe(1966);
+    expect(summary1966.isPartial).toBe(false);
+    expect(summary1966.totalCount).toBe(11);
+    expect(summary1966.survivedCount + summary1966.depleted.length).toBe(11);
+    expect(summary1966.survivedCount).toBeGreaterThan(0);
+    expect(summary1966.bestStrategy).toEqual(summary1966.surviving[0]);
+    for (let i = 0; i < summary1966.surviving.length; i += 1) {
+      expect(summary1966.surviving[i].survived).toBe(true);
+      if (i > 0) {
+        expect(summary1966.surviving[i - 1].endingTotalReal).toBeGreaterThanOrEqual(
+          summary1966.surviving[i].endingTotalReal,
+        );
+      }
+    }
+
+    // Partial cohort (2020 with 25-yr horizon)
+    const summary2020 = evaluateStrategiesForYear(series, 2020, DEFAULT_PARAMS);
+    expect(summary2020.year).toBe(2020);
+    expect(summary2020.isPartial).toBe(true);
+    expect(summary2020.yearsSimulated).toBeLessThan(DEFAULT_PARAMS.horizonYears);
+
+    // Extreme spending where all 9 strategies deplete
+    const summaryDepleted = evaluateStrategiesForYear(series, 1966, {
+      ...DEFAULT_PARAMS,
+      annualSpendingCad: 500_000,
+    });
+    expect(summaryDepleted.survivedCount).toBe(0);
+    expect(summaryDepleted.surviving.length).toBe(0);
+    expect(summaryDepleted.bestStrategy).toBeNull();
+    expect(summaryDepleted.depleted.length).toBe(11);
+    for (let i = 1; i < summaryDepleted.depleted.length; i += 1) {
+      const prevYear = summaryDepleted.depleted[i - 1].depletionYear ?? -1;
+      const currYear = summaryDepleted.depleted[i].depletionYear ?? -1;
+      expect(prevYear).toBeGreaterThanOrEqual(currYear);
+    }
+
+    // Daily granularity completes cleanly
+    const dailySeries = buildDailySeries(raw);
+    const summaryDaily = evaluateStrategiesForYear(
+      series,
+      1966,
+      { ...DEFAULT_PARAMS, simulationGranularity: 'daily' },
+      dailySeries,
+    );
+    expect(summaryDaily.totalCount).toBe(11);
+    expect(summaryDaily.survivedCount + summaryDaily.depleted.length).toBe(11);
+  });
+
+  it('respects glidepathStartEquity, glidepathYears, and glidepathStepMonths cadence', () => {
+    // Flat 0% equity & 0% bond return so any weight change comes solely from glidepath steps
+    const synthetic: MonthlyPoint[] = Array.from({ length: 25 }, (_, idx) => ({
+      ym: `2000-${String((idx % 12) + 1).padStart(2, '0')}`,
+      year: 2000 + Math.floor(idx / 12),
+      month: (idx % 12) + 1,
+      close: 100,
+      priceReturn: 0,
+      ath: 100,
+      marketDrawdown: 0,
+    }));
+
+    const baseGlideParams = {
+      ...DEFAULT_PARAMS,
+      horizonYears: 2,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      mer: 0,
+      rebalanceMode: 'none' as const,
+      deploymentStrategy: 'glidepath' as const,
+      marketTimingStrategy: 'buy_and_hold' as const,
+      glidepathStartEquity: 0.4,
+      equityTargetPct: 0.8,
+      glidepathYears: 2,
+    };
+
+    const monthlyGlide = simulateCohort(synthetic, 0, {
+      ...baseGlideParams,
+      glidepathStepMonths: 1,
+    });
+    const annualGlide = simulateCohort(synthetic, 0, {
+      ...baseGlideParams,
+      glidepathStepMonths: 12,
+    });
+
+    const eqWeight = (snap: { equitiesNominal: number; bondsNominal: number }) =>
+      snap.equitiesNominal / (snap.equitiesNominal + snap.bondsNominal);
+
+    // Month 0: both start at 40%
+    expect(eqWeight(monthlyGlide.snapshots[0])).toBeCloseTo(0.4, 6);
+    expect(eqWeight(annualGlide.snapshots[0])).toBeCloseTo(0.4, 6);
+
+    // Month 1: monthly steps up immediately, annual stays at 40%
+    expect(eqWeight(monthlyGlide.snapshots[1])).toBeCloseTo(0.4 + 0.4 / 24, 6);
+    expect(eqWeight(annualGlide.snapshots[1])).toBeCloseTo(0.4, 6);
+
+    // Month 12 (end of Year 1): both are halfway at 60%
+    expect(eqWeight(monthlyGlide.snapshots[12])).toBeCloseTo(0.6, 6);
+    expect(eqWeight(annualGlide.snapshots[12])).toBeCloseTo(0.6, 6);
+
+    // Month 24 (end of Year 2): both reach 80% target
+    expect(eqWeight(monthlyGlide.snapshots[24])).toBeCloseTo(0.8, 6);
+    expect(eqWeight(annualGlide.snapshots[24])).toBeCloseTo(0.8, 6);
+  });
+
+  it('supports custom drawdownExitDropPct and drawdownExitSpreadMonths equal-tranche buy-back', () => {
+    // m0: 100 (ATH=100, dd=0)
+    // m1: 85  (dd=-15% -> does NOT trigger -20% threshold)
+    // m2: 78  (dd=-22% -> triggers sell; waits 2 months: m3, m4)
+    // m3: 80  (wait: 1 left, 100% cash)
+    // m4: 82  (wait: 0 -> spread tranche 1 of 4: 25% deployed, 75% cash)
+    // m5: 84  (spread tranche 2 of 4: 50% deployed, 50% cash)
+    // m6: 86  (spread tranche 3 of 4: 75% deployed, 25% cash)
+    // m7: 88  (spread tranche 4 of 4: 100% deployed, 0% cash)
+    const closes = [100, 85, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const res = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      mer: 0,
+      equityTargetPct: 0.75,
+      rebalanceMode: 'none',
+      deploymentStrategy: 'lump_sum',
+      marketTimingStrategy: 'drawdown_exit',
+      drawdownExitDropPct: 0.2,
+      drawdownExitReentryMonths: 2,
+      drawdownExitSpreadMonths: 4,
+    });
+
+    const total = res.startingInvestableCad;
+    // m1 (-15%): stays invested because trigger is -20%
+    expect(res.snapshots[1].undeployedCashNominal).toBe(0);
+    expect(res.snapshots[1].equitiesNominal).toBeGreaterThan(0);
+
+    // m2 (-22%): sells everything into undeployedCash
+    expect(res.snapshots[2].equitiesNominal).toBe(0);
+    expect(res.snapshots[2].bondsNominal).toBe(0);
+    const exitCash = res.snapshots[2].undeployedCashNominal;
+    expect(exitCash).toBeCloseTo(total * 0.75 * (78 / 100) + total * 0.25, 2);
+
+    // m3: still in wait window (100% cash)
+    expect(res.snapshots[3].undeployedCashNominal).toBeCloseTo(exitCash, 2);
+    expect(res.snapshots[3].equitiesNominal).toBe(0);
+
+    // m4..m7: equal 25% tranches deployed each month
+    expect(res.snapshots[4].undeployedCashNominal).toBeCloseTo(exitCash * 0.75, 2);
+    expect(res.snapshots[5].undeployedCashNominal).toBeCloseTo(exitCash * 0.5, 2);
+    expect(res.snapshots[6].undeployedCashNominal).toBeCloseTo(exitCash * 0.25, 2);
+    expect(res.snapshots[7].undeployedCashNominal).toBeCloseTo(0, 2);
+    expect(res.snapshots[7].equitiesNominal).toBeGreaterThan(0);
+    expect(res.snapshots[7].bondsNominal).toBeGreaterThan(0);
+  });
+
+  it('supports all_cash deployment under buy_and_hold and drawdown_exit', () => {
+    const closes = [100, 100, 80, 82, 85, 90, 95, 100, 102, 104, 106, 108, 110];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const holdRes = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0.04,
+      mer: 0,
+      rebalanceMode: 'none',
+      deploymentStrategy: 'all_cash',
+      marketTimingStrategy: 'buy_and_hold',
+    });
+
+    expect(holdRes.snapshots[0].equitiesNominal).toBe(0);
+    expect(holdRes.snapshots[0].bondsNominal).toBe(0);
+    expect(holdRes.snapshots[0].undeployedCashNominal).toBeCloseTo(
+      holdRes.startingInvestableCad,
+      2,
+    );
+    expect(holdRes.snapshots[12].equitiesNominal).toBe(0);
+    expect(holdRes.snapshots[12].bondsNominal).toBe(0);
+    expect(holdRes.snapshots[12].undeployedCashNominal).toBeCloseTo(
+      holdRes.startingInvestableCad * 1.04,
+      0,
+    );
+
+    const exitRes = simulateCohort(synthetic, 0, {
+      ...DEFAULT_PARAMS,
+      horizonYears: 1,
+      annualSpendingCad: 0,
+      cashReserveCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      mer: 0,
+      equityTargetPct: 0.75,
+      rebalanceMode: 'none',
+      deploymentStrategy: 'all_cash',
+      marketTimingStrategy: 'drawdown_exit',
+      drawdownExitDropPct: 0.15,
+      drawdownExitReentryMonths: 2,
+      drawdownExitSpreadMonths: 1,
+    });
+
+    // m0..m1: 100% cash; m2 (-20%): triggers wait window (2 mos); m4: deploys into equities & bonds
+    expect(exitRes.snapshots[0].undeployedCashNominal).toBeCloseTo(
+      exitRes.startingInvestableCad,
+      2,
+    );
+    expect(exitRes.snapshots[2].equitiesNominal).toBe(0);
+    expect(exitRes.snapshots[3].equitiesNominal).toBe(0);
+    expect(exitRes.snapshots[4].undeployedCashNominal).toBeCloseTo(0, 2);
+    expect(exitRes.snapshots[4].equitiesNominal).toBeCloseTo(
+      exitRes.startingInvestableCad * 0.75,
+      2,
+    );
+    expect(exitRes.snapshots[4].bondsNominal).toBeCloseTo(
+      exitRes.startingInvestableCad * 0.25,
+      2,
+    );
+  });
+});

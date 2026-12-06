@@ -1,0 +1,127 @@
+import rawSimulationConfig from '../../../simulation.config.json';
+import type {
+  CashReserveMode,
+  DeploymentStrategy,
+  MarketTimingStrategy,
+  RebalanceMode,
+  SimulationGranularity,
+  SimulationParams,
+  WithdrawalStrategy,
+} from './types';
+
+const REBALANCE_MODES = ['annual', 'threshold', 'none'] as const;
+const DEPLOYMENT_STRATEGIES = [
+  'lump_sum',
+  'all_cash',
+  'dca',
+  'drawdown_tranches',
+  'glidepath',
+] as const;
+const WITHDRAWAL_STRATEGIES = [
+  'fixed',
+  'cash_bucket',
+  'guardrails',
+  'cash_bucket_guardrails',
+] as const;
+const CASH_RESERVE_MODES = ['dynamic_bucket', 'spend_first'] as const;
+const MARKET_TIMING_STRATEGIES = [
+  'buy_and_hold',
+  'drawdown_exit',
+  'dip_buy_ath_sell',
+] as const;
+const SIMULATION_GRANULARITIES = ['monthly', 'daily'] as const;
+
+function readFiniteNumber(obj: Record<string, unknown>, key: keyof SimulationParams): number {
+  const val = obj[key];
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    throw new Error(
+      `Invalid simulation config: "${String(key)}" must be a finite number (got ${String(val)}).`,
+    );
+  }
+  return val;
+}
+
+function readEnumValue<T extends string>(
+  obj: Record<string, unknown>,
+  key: keyof SimulationParams,
+  allowed: readonly T[],
+): T {
+  const val = obj[key];
+  if (typeof val !== 'string' || !(allowed as readonly string[]).includes(val)) {
+    throw new Error(
+      `Invalid simulation config: "${String(key)}" must be one of [${allowed.join(', ')}] (got ${String(val)}).`,
+    );
+  }
+  return val as T;
+}
+
+/** Validates and parses a raw JSON object into typed SimulationParams. */
+export function parseSimulationParams(raw: unknown): SimulationParams {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Invalid simulation config: expected a JSON object.');
+  }
+
+  const obj = raw as Record<string, unknown>;
+
+  return {
+    nonRegCad: readFiniteNumber(obj, 'nonRegCad'),
+    nonRegUsd: readFiniteNumber(obj, 'nonRegUsd'),
+    fxUsdToCad: readFiniteNumber(obj, 'fxUsdToCad'),
+    tfsaCad: readFiniteNumber(obj, 'tfsaCad'),
+    rrspCad: readFiniteNumber(obj, 'rrspCad'),
+    cashReserveCad: readFiniteNumber(obj, 'cashReserveCad'),
+
+    annualSpendingCad: readFiniteNumber(obj, 'annualSpendingCad'),
+    inflationRate: readFiniteNumber(obj, 'inflationRate'),
+    horizonYears: readFiniteNumber(obj, 'horizonYears'),
+    taxDrag: readFiniteNumber(obj, 'taxDrag'),
+    cppOasAnnualCad: readFiniteNumber(obj, 'cppOasAnnualCad'),
+    cppOasStartYear: readFiniteNumber(obj, 'cppOasStartYear'),
+
+    equityTargetPct: readFiniteNumber(obj, 'equityTargetPct'),
+    dividendYield: readFiniteNumber(obj, 'dividendYield'),
+    bondYield: readFiniteNumber(obj, 'bondYield'),
+    cashYield: readFiniteNumber(obj, 'cashYield'),
+    mer: readFiniteNumber(obj, 'mer'),
+    rebalanceMode: readEnumValue<RebalanceMode>(obj, 'rebalanceMode', REBALANCE_MODES),
+
+    deploymentStrategy: readEnumValue<DeploymentStrategy>(
+      obj,
+      'deploymentStrategy',
+      DEPLOYMENT_STRATEGIES,
+    ),
+    dcaMonths: readFiniteNumber(obj, 'dcaMonths'),
+    drawdownTranchesInitialPct: readFiniteNumber(obj, 'drawdownTranchesInitialPct'),
+    glidepathStartEquity: readFiniteNumber(obj, 'glidepathStartEquity'),
+    glidepathYears: readFiniteNumber(obj, 'glidepathYears'),
+    glidepathStepMonths: readFiniteNumber(obj, 'glidepathStepMonths'),
+    withdrawalStrategy: readEnumValue<WithdrawalStrategy>(
+      obj,
+      'withdrawalStrategy',
+      WITHDRAWAL_STRATEGIES,
+    ),
+    cashReserveMode: readEnumValue<CashReserveMode>(
+      obj,
+      'cashReserveMode',
+      CASH_RESERVE_MODES,
+    ),
+    bucketDrawdownThreshold: readFiniteNumber(obj, 'bucketDrawdownThreshold'),
+    guardrailCutPct: readFiniteNumber(obj, 'guardrailCutPct'),
+    marketTimingStrategy: readEnumValue<MarketTimingStrategy>(
+      obj,
+      'marketTimingStrategy',
+      MARKET_TIMING_STRATEGIES,
+    ),
+    drawdownExitDropPct: readFiniteNumber(obj, 'drawdownExitDropPct'),
+    drawdownExitReentryMonths: readFiniteNumber(obj, 'drawdownExitReentryMonths'),
+    drawdownExitSpreadMonths: readFiniteNumber(obj, 'drawdownExitSpreadMonths'),
+    simulationGranularity: readEnumValue<SimulationGranularity>(
+      obj,
+      'simulationGranularity',
+      SIMULATION_GRANULARITIES,
+    ),
+  };
+}
+
+export const INITIAL_SIMULATION_PARAMS: SimulationParams =
+  parseSimulationParams(rawSimulationConfig);

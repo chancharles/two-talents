@@ -1,0 +1,162 @@
+import type {
+  CashReserveMode,
+  DeploymentStrategy,
+  MarketTimingStrategy,
+  RebalanceMode,
+  WithdrawalStrategy,
+} from './types';
+
+export interface StrategyDoc {
+  title: string;
+  tagline: string;
+  howItWorks: string[];
+  pros: string;
+  cons: string;
+  bestFor: string;
+}
+
+export interface SimpleDoc {
+  title: string;
+  tagline: string;
+  summary: string;
+}
+
+export const WITHDRAWAL_STRATEGY_DOCS: Record<WithdrawalStrategy, StrategyDoc> = {
+  fixed: {
+    title: 'Fixed Inflation-Adjusted Spending',
+    tagline: 'Constant real lifestyle every year, regardless of market swings.',
+    howItWorks: [
+      'Withdraws 100% of your inflation-adjusted base spending every month (net of any CPP/OAS).',
+      'Under Dynamic Bucket mode, draws from the investable portfolio first and keeps the 5-year cash reserve as a last-resort backstop.',
+      'Under Spend-First mode, drains the 5-year cash reserve in Years 1–5 before touching investments.',
+    ],
+    pros: 'Predictable monthly budget; mirrors the classic 4%-rule stress test.',
+    cons: 'Forces selling equities during bear markets once cash is untouched or exhausted, lowering survival in severe crashes/stagflation.',
+    bestFor: 'Baseline stress-testing inflexible essential expenses.',
+  },
+  cash_bucket: {
+    title: '5-Yr Cash-Bucket Volatility Shield',
+    tagline: 'Spend cash during bear markets; refill cash when markets recover.',
+    howItWorks: [
+      'Monitors S&P 500 drawdown from its prior peak during your retirement.',
+      'Whenever equities are down ≥10% from peak, living expenses come out of your 5-year cash reserve instead of selling depressed stocks.',
+      'Once the market recovers within 3% of its peak (≥ -3%), gradually refills the cash reserve toward 5 years of real spending (up to 1/36 of target per month).',
+    ],
+    pros: 'Preserves equity share count through multi-year bear markets without forcing lifestyle cuts.',
+    cons: 'Carries cash yield drag during long bull markets; extreme multi-decade crises can still exhaust the bucket.',
+    bestFor: 'Retirees holding a dedicated 3–5 year cash reserve who want stable spending.',
+  },
+  guardrails: {
+    title: 'Dynamic Guardrails',
+    tagline: 'Trim discretionary spending in deep downturns; spend slightly more in booms.',
+    howItWorks: [
+      'Re-evaluates total inflation-adjusted wealth at the start of each retirement year (after Year 1).',
+      'If real wealth drops below 80% of starting wealth, trims spending by 15% (e.g., $70K → $59.5K real) until wealth recovers.',
+      'If real wealth climbs above 115% of starting wealth, raises spending by +5% ($70K → $73.5K real).',
+    ],
+    pros: 'Materially boosts 40-year survival rates by slowing withdrawals right when sequence risk is highest.',
+    cons: 'Requires willingness to cut discretionary expenses (travel, hobbies) during bad markets.',
+    bestFor: 'Retirees with 10–20% flexible discretionary budget.',
+  },
+  cash_bucket_guardrails: {
+    title: 'Cash-Bucket Shield + Dynamic Guardrails',
+    tagline: 'Two-layer defense combining volatility shielding with adaptive spending.',
+    howItWorks: [
+      'Draws from the 5-year cash reserve whenever the S&P 500 is down ≥10% from peak, and refills within 3% of highs.',
+      'Additionally checks total real wealth annually: trims spending by 15% if real wealth falls below 80% of starting wealth, or nudges +5% above 115%.',
+    ],
+    pros: 'Strongest 40-year survival rate and downside protection against both sharp crashes and prolonged stagflation.',
+    cons: 'Combines modest cash drag with occasional temporary spending trims.',
+    bestFor: 'Maximizing 40-year runway certainty with no workplace pension.',
+  },
+};
+
+export const CASH_RESERVE_MODE_DOCS: Record<CashReserveMode, SimpleDoc> = {
+  dynamic_bucket: {
+    title: 'Dynamic Bucket',
+    tagline: 'Hold the 5-year reserve as a permanent downturn buffer.',
+    summary:
+      'In Cash-Bucket strategies, the reserve is spent only during ≥10% market drawdowns and refilled on recovery. In Fixed/Guardrails strategies, it stays invested at cash yield as an emergency last-resort backstop.',
+  },
+  spend_first: {
+    title: 'Spend First (Years 1–5)',
+    tagline: 'Burn cash first while investments compound untouched.',
+    summary:
+      'Covers 100% of living expenses from the 5-year cash reserve during Years 1–5 so your investable accounts never sell a single share early on. Switches to portfolio withdrawals once the cash reserve hits $0.',
+  },
+};
+
+export const DEPLOYMENT_STRATEGY_DOCS: Record<DeploymentStrategy, SimpleDoc> = {
+  lump_sum: {
+    title: 'Lump Sum (Day 1)',
+    tagline: '100% invested immediately at target allocation.',
+    summary:
+      'Buys 100% at Month 0 (January month-end YYYY-01 in the Historical Gauntlet, or the selected start month-end in Era Replay), with the first monthly market return accruing in the following month. Highest historical median wealth, with greater sensitivity to an immediate Year-1 crash.',
+  },
+  all_cash: {
+    title: '100% Cash (Day 1)',
+    tagline: 'Keep 100% of the investable pool in cash earning cash yield.',
+    summary:
+      'Starts with 100% of your investable portfolio in cash on Day 1 instead of buying equities or bonds. Under Stay Invested (Buy & Hold), it remains in cash as an all-cash baseline; when paired with Sell at -X% ATH → Buy Back, it waits in cash until a market drop triggers the wait/buy-back cycle.',
+  },
+  dca: {
+    title: 'Time-Based DCA',
+    tagline: 'Phase equity slice in evenly over N months.',
+    summary:
+      'Fixed income is invested on Day 1 while the equity slice sits in cash and deploys in equal monthly tranches over your chosen DCA window (e.g., 24 months).',
+  },
+  drawdown_tranches: {
+    title: 'DCA + Dip Acceleration',
+    tagline: 'Configurable upfront equity (default 40%); smooth monthly DCA over N mos + accelerate on dips.',
+    summary:
+      'Invests your configured initial equity share (default 40%) on Day 1 and phases the remaining equity allocation in smoothly each month over your chosen window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
+  },
+  glidepath: {
+    title: 'Rising Equity Glidepath',
+    tagline: 'Start defensive (default 40% equities / 60% bonds), step up linearly to target equity % over N yrs.',
+    summary:
+      'Invests 100% of your investable portfolio on Day 1 at your chosen starting equity % (default 40% equities / 60% bonds), then linearly shifts bonds into equities toward your target equity % over the glidepath duration (default 10 years, e.g. +3.5%/yr from 40% → 75%). Shifts occur automatically at your configured step frequency (default every 12 months / annually; configurable from monthly to annually), suppressing early Sequence of Returns Risk.',
+  },
+};
+
+export const MARKET_TIMING_STRATEGY_DOCS: Record<MarketTimingStrategy, SimpleDoc> = {
+  buy_and_hold: {
+    title: 'Stay Invested (Buy & Hold)',
+    tagline: 'Remain invested through market drawdowns and follow your allocation rules.',
+    summary:
+      'Never exits equities or bonds based on S&P 500 drawdown. Relies on your withdrawal rule, cash reserve, and rebalancing to weather bear markets.',
+  },
+  drawdown_exit: {
+    title: 'Sell -N% ATH → Timed Re-Entry',
+    tagline: 'Sell all equities and bonds on a configurable ATH drop; buy back after N months (lump sum or spread).',
+    summary:
+      'Monitors the S&P 500 drawdown from its all-time high. Whenever it drops by your chosen trigger (default -10% below ATH), sells 100% of equities and bonds into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). Re-arms once the S&P 500 recovers above the trigger threshold.',
+  },
+  dip_buy_ath_sell: {
+    title: 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%)',
+    tagline: 'Sit in cash; buy S&P 500 crashes in tranches and take profit above prior ATH.',
+    summary:
+      'Starts in cash earning cash yield. Invests 20% of starting cycle cash at -15% from ATH, 40% at -30%, and the remaining 40% at -40% (moving into your target Equity/Bond split). On recovery above the pre-dip ATH, sells 20% of the invested balance at +15%, 30% at +30%, and everything at +40%. A partial sell followed by a new -15% drop starts a fresh buy cycle from the new ATH.',
+  },
+};
+
+export const REBALANCE_MODE_DOCS: Record<RebalanceMode, SimpleDoc> = {
+  annual: {
+    title: 'Annual Rebalance',
+    tagline: 'Reset Equities / Bonds back to target once every 12 months.',
+    summary:
+      'At the end of every 12th month, trims whichever sleeve grew overweight and buys the underweight sleeve to restore your target Equity / Fixed Income split (e.g., 75/25). Does not touch your 5-year cash reserve.',
+  },
+  threshold: {
+    title: '5% Drift Band',
+    tagline: 'Rebalance whenever equity weight drifts > ±5% from target.',
+    summary:
+      'Checks your active Equities / Bonds ratio each month and immediately rebalances back to your target split whenever equity weight drifts more than 5 percentage points above or below target.',
+  },
+  none: {
+    title: 'No Rebalancing',
+    tagline: 'Let Equities and Bonds drift freely with market returns.',
+    summary:
+      'Never shifts money between Equities and Bonds after initial deployment. During long bull markets, equity weight naturally climbs above your initial target.',
+  },
+};

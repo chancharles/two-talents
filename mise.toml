@@ -1,0 +1,31 @@
+# mise.toml for the Canadian Retirement Simulation Game
+[tools]
+node = "22"
+
+[tasks.install]
+description = "Install npm dependencies"
+run = "npm install"
+
+[tasks.dev]
+description = "Start the local Vite development server"
+run = "npm run dev"
+
+[tasks.build]
+description = "Build the production bundle into dist/"
+run = "npm run build"
+
+[tasks.preview]
+description = "Preview the production build locally"
+run = "npm run preview"
+
+[tasks.typecheck]
+description = "Run strict TypeScript type checks"
+run = "npm run typecheck"
+
+[tasks.test]
+description = "Run the simulation engine unit tests"
+run = "npm run test"
+
+[tasks.check]
+description = "Run typecheck, unit tests, and production build"
+depends = ["typecheck", "test", "build"]
