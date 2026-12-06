@@ -1,3 +1,4 @@
+import { getAccountInclusionRate, solveGrossWithdrawal } from './canadianTax';
 import { INITIAL_SIMULATION_PARAMS } from './config';
 import { describeHistoricalEra, findDailyMonthEndIndex } from './sp500';
 import type {
@@ -20,20 +21,19 @@ import type {
 
 export const DEFAULT_PARAMS: SimulationParams = INITIAL_SIMULATION_PARAMS;
 
-export function getAccountTaxRate(account: AccountType, taxDrag: number): number {
-  const baseTax = Math.min(0.45, Math.max(0, taxDrag));
-  if (account === 'tfsa') return 0;
-  if (account === 'non_reg') return baseTax;
-  // RRSP/RRIF withdrawals are 100% taxable as ordinary income (~2x non-reg capital gains rate, capped at 45%)
-  return Math.min(0.45, baseTax * 2);
-}
-
 function initAccountBalances(params: SimulationParams): Record<AccountType, number> {
   return {
     non_reg: Math.max(0, params.nonRegCad + params.nonRegUsd * params.fxUsdToCad),
     tfsa: Math.max(0, params.tfsaCad),
     rrsp: Math.max(0, params.rrspCad),
   };
+}
+
+function initNonRegAcb(
+  nonRegBalance: number,
+  params: SimulationParams,
+): number {
+  return nonRegBalance * Math.max(0, Math.min(1, params.nonRegInitialAcbPct));
 }
 
 function scaleAccountBalances(
@@ -240,6 +240,8 @@ interface StepMonthContext {
   cashReserve: number;
   undeployedCash: number;
   accountBalances: Record<AccountType, number>;
+  nonRegAcb: number;
+  ytdTaxableIncomeReal: number;
   realPeak: number;
   spendingScale: number;
   tranchesTriggered: number;
@@ -256,6 +258,8 @@ interface StepMonthOutput {
   cashReserve: number;
   undeployedCash: number;
   accountBalances: Record<AccountType, number>;
+  nonRegAcb: number;
+  ytdTaxableIncomeReal: number;
   realPeak: number;
   localPeakSp500: number;
   spendingScale: number;
@@ -334,6 +338,8 @@ function applyMonthlyCashflowsAndRebalance(input: {
   cashReserve: number;
   undeployedCash: number;
   accountBalances: Record<AccountType, number>;
+  nonRegAcb: number;
+  ytdTaxableIncomeReal: number;
   realPeak: number;
   spendingScale: number;
 }): {
@@ -342,14 +348,30 @@ function applyMonthlyCashflowsAndRebalance(input: {
   cashReserve: number;
   undeployedCash: number;
   accountBalances: Record<AccountType, number>;
+  nonRegAcb: number;
+  ytdTaxableIncomeReal: number;
   realPeak: number;
   spendingScale: number;
   snapshot: MonthlySnapshot;
   depleted: boolean;
 } {
   const { params, monthOffset, ym, close, localDrawdown } = input;
-  let { equities, bonds, cashReserve, undeployedCash, realPeak, spendingScale } = input;
+  let {
+    equities,
+    bonds,
+    cashReserve,
+    undeployedCash,
+    nonRegAcb,
+    ytdTaxableIncomeReal,
+    realPeak,
+    spendingScale,
+  } = input;
   let accountBalances = { ...input.accountBalances };
+
+  // Reset annual YTD taxable income at the start of each 12-month retirement year
+  if (monthOffset % 12 === 1) {
+    ytdTaxableIncomeReal = 0;
+  }
 
   // 3. Inflation factor & monthly spending need
   const cpiFactor = Math.pow(1 + params.inflationRate, monthOffset / 12);
@@ -378,6 +400,8 @@ function applyMonthlyCashflowsAndRebalance(input: {
     yearNumber >= params.cppOasStartYear
       ? (params.cppOasAnnualCad / 12) * cpiFactor
       : 0;
+  // CPP/OAS is 100% taxable ordinary income filling the bottom of the brackets
+  ytdTaxableIncomeReal += cppOasOffsetNominal / cpiFactor;
   const netNeededNominal = Math.max(0, grossSpendNominal - cppOasOffsetNominal);
 
   // 4. Determine funding source
@@ -385,28 +409,45 @@ function applyMonthlyCashflowsAndRebalance(input: {
   let withdrawnNominal = netNeededNominal;
   let depleted = false;
 
-  const drawFromInvestable = (netAmount: number): number => {
+  const drawFromInvestable = (netAmountNominal: number): number => {
     const available = equities + bonds + undeployedCash;
-    if (available <= 0.01 || netAmount <= 0.01) return 0;
+    if (available <= 0.01 || netAmountNominal <= 0.01) return 0;
 
-    let remainingNet = netAmount;
+    let remainingNetReal = netAmountNominal / cpiFactor;
     let totalGrossTaken = 0;
     let totalNetDelivered = 0;
 
     for (const acct of params.withdrawalOrder) {
-      if (remainingNet <= 0.01) break;
-      const bal = accountBalances[acct];
-      if (bal <= 0.01) continue;
+      if (remainingNetReal <= 0.01 / cpiFactor) break;
+      const balNominal = accountBalances[acct];
+      if (balNominal <= 0.01) continue;
 
-      const taxRate = getAccountTaxRate(acct, params.taxDrag);
-      const grossNeeded = remainingNet / (1 - taxRate);
-      const grossTaken = Math.min(bal, grossNeeded);
-      const netDelivered = grossTaken * (1 - taxRate);
+      const balReal = balNominal / cpiFactor;
+      const gainRatio =
+        acct === 'non_reg' && balNominal > 0.01
+          ? Math.max(0, 1 - nonRegAcb / balNominal)
+          : 0;
+      const inclusionRate = getAccountInclusionRate(acct, gainRatio);
+      const solved = solveGrossWithdrawal({
+        targetNetReal: remainingNetReal,
+        maxGrossReal: balReal,
+        ytdTaxableIncomeReal,
+        inclusionRate,
+        province: params.province,
+        filingStatus: params.filingStatus,
+      });
 
-      accountBalances[acct] = Math.max(0, bal - grossTaken);
-      totalGrossTaken += grossTaken;
-      totalNetDelivered += netDelivered;
-      remainingNet = Math.max(0, remainingNet - netDelivered);
+      const grossTakenNominal = Math.min(balNominal, solved.grossReal * cpiFactor);
+      const netDeliveredNominal = solved.netReal * cpiFactor;
+
+      if (acct === 'non_reg' && balNominal > 0.01) {
+        nonRegAcb *= Math.max(0, 1 - grossTakenNominal / balNominal);
+      }
+      accountBalances[acct] = Math.max(0, balNominal - grossTakenNominal);
+      ytdTaxableIncomeReal += solved.taxableAddedReal;
+      totalGrossTaken += grossTakenNominal;
+      totalNetDelivered += netDeliveredNominal;
+      remainingNetReal = Math.max(0, remainingNetReal - solved.netReal);
     }
 
     if (totalGrossTaken > 0) {
@@ -496,10 +537,9 @@ function applyMonthlyCashflowsAndRebalance(input: {
       bonds *= 1 - ratio;
       cashReserve += refillAmount;
       if (totalInvestableBeforeRefill > 0) {
-        accountBalances = scaleAccountBalances(
-          accountBalances,
-          Math.max(0, 1 - refillAmount / totalInvestableBeforeRefill),
-        );
+        const refillScale = Math.max(0, 1 - refillAmount / totalInvestableBeforeRefill);
+        accountBalances = scaleAccountBalances(accountBalances, refillScale);
+        nonRegAcb *= refillScale;
       }
     }
   }
@@ -569,6 +609,8 @@ function applyMonthlyCashflowsAndRebalance(input: {
     cashReserve,
     undeployedCash,
     accountBalances,
+    nonRegAcb,
+    ytdTaxableIncomeReal,
     realPeak,
     spendingScale,
     snapshot,
@@ -584,6 +626,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     cashReserve,
     undeployedCash,
     accountBalances,
+    nonRegAcb,
+    ytdTaxableIncomeReal,
     realPeak,
     localPeakSp500,
     spendingScale,
@@ -713,6 +757,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     cashReserve,
     undeployedCash,
     accountBalances,
+    nonRegAcb,
+    ytdTaxableIncomeReal,
     realPeak,
     spendingScale,
   });
@@ -723,6 +769,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     cashReserve: cashflowOut.cashReserve,
     undeployedCash: cashflowOut.undeployedCash,
     accountBalances: cashflowOut.accountBalances,
+    nonRegAcb: cashflowOut.nonRegAcb,
+    ytdTaxableIncomeReal: cashflowOut.ytdTaxableIncomeReal,
     realPeak: cashflowOut.realPeak,
     localPeakSp500,
     spendingScale: cashflowOut.spendingScale,
@@ -806,6 +854,8 @@ function simulateCohortDaily(
   let cashReserve = initialBuckets.cashReserve;
   let undeployedCash = initialBuckets.undeployedCash;
   let accountBalances = initAccountBalances(params);
+  let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
+  let ytdTaxableIncomeReal = 0;
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -1036,6 +1086,8 @@ function simulateCohortDaily(
         cashReserve,
         undeployedCash,
         accountBalances,
+        nonRegAcb,
+        ytdTaxableIncomeReal,
         realPeak,
         spendingScale,
       });
@@ -1045,6 +1097,8 @@ function simulateCohortDaily(
       cashReserve = cashflowOut.cashReserve;
       undeployedCash = cashflowOut.undeployedCash;
       accountBalances = cashflowOut.accountBalances;
+      nonRegAcb = cashflowOut.nonRegAcb;
+      ytdTaxableIncomeReal = cashflowOut.ytdTaxableIncomeReal;
       realPeak = cashflowOut.realPeak;
       spendingScale = cashflowOut.spendingScale;
 
@@ -1121,6 +1175,8 @@ export function simulateCohort(
   let cashReserve = initialBuckets.cashReserve;
   let undeployedCash = initialBuckets.undeployedCash;
   let accountBalances = initAccountBalances(params);
+  let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
+  let ytdTaxableIncomeReal = 0;
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -1178,6 +1234,8 @@ export function simulateCohort(
       cashReserve,
       undeployedCash,
       accountBalances,
+      nonRegAcb,
+      ytdTaxableIncomeReal,
       realPeak,
       spendingScale,
       tranchesTriggered,
@@ -1193,6 +1251,8 @@ export function simulateCohort(
     cashReserve = out.cashReserve;
     undeployedCash = out.undeployedCash;
     accountBalances = out.accountBalances;
+    nonRegAcb = out.nonRegAcb;
+    ytdTaxableIncomeReal = out.ytdTaxableIncomeReal;
     realPeak = out.realPeak;
     localPeakSp500 = out.localPeakSp500;
     spendingScale = out.spendingScale;

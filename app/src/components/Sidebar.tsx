@@ -8,7 +8,15 @@ import {
   Info,
   RotateCcw,
 } from 'lucide-react';
-import { getAccountTaxRate, getStartingInvestableCad } from '../engine/simulator';
+import {
+  FEDERAL_BPA,
+  FEDERAL_BRACKETS,
+  PROVINCE_CODES,
+  PROVINCE_LABELS,
+  PROVINCIAL_TAX_CONFIG,
+  formatBracketLines,
+} from '../engine/canadianTax';
+import { getStartingInvestableCad } from '../engine/simulator';
 import {
   CASH_RESERVE_MODE_DOCS,
   DEPLOYMENT_STRATEGY_DOCS,
@@ -20,7 +28,9 @@ import type {
   AccountType,
   CashReserveMode,
   DeploymentStrategy,
+  FilingStatus,
   MarketTimingStrategy,
+  ProvinceCode,
   RebalanceMode,
   SimulationGranularity,
   SimulationParams,
@@ -37,19 +47,22 @@ interface SidebarProps {
 
 const ACCOUNT_META: Record<
   AccountType,
-  { label: string; taxNote: string }
+  { label: string; taxNote: string; badge: string }
 > = {
   non_reg: {
     label: 'Non-Registered',
-    taxNote: 'Capital gains / tax drag rate',
+    taxNote: '50% capital gains inclusion on unrealized gain above ACB',
+    badge: '50% cap gains',
   },
   rrsp: {
     label: 'RRSP / RRIF',
-    taxNote: 'Ordinary income (2× tax drag, max 45%)',
+    taxNote: '100% taxable ordinary income at marginal brackets',
+    badge: '100% income',
   },
   tfsa: {
     label: 'TFSA',
-    taxNote: 'Tax-free (0%)',
+    taxNote: 'Tax-free withdrawals (0%)',
+    badge: '0% tax',
   },
 };
 
@@ -263,12 +276,111 @@ export function Sidebar({
             onChange={(v) => update('horizonYears', v)}
           />
           <NumberField
-            label="Tax Drag (%)"
-            value={Number((params.taxDrag * 100).toFixed(1))}
-            max={40}
-            step={1}
-            onChange={(v) => update('taxDrag', v / 100)}
+            label="Non-Reg Cost Basis (%)"
+            value={Number((params.nonRegInitialAcbPct * 100).toFixed(0))}
+            max={100}
+            step={5}
+            onChange={(v) =>
+              update('nonRegInitialAcbPct', Math.max(0, Math.min(1, v / 100)))
+            }
           />
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          {(() => {
+            const provCfg = PROVINCIAL_TAX_CONFIG[params.province];
+            const provLines = formatBracketLines(provCfg.brackets);
+            const fedLines = formatBracketLines(FEDERAL_BRACKETS);
+            const summaryTitle = `${provCfg.label}: ${provLines.map((l) => `${l.range} (${l.ratePct})`).join(', ')}`;
+            return (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-slate-400 truncate">Province</span>
+                  <div className="relative group/tax inline-flex items-center">
+                    <button
+                      type="button"
+                      className="text-slate-400 hover:text-emerald-300 focus:text-emerald-300 focus:outline-none cursor-help"
+                      aria-label={`Show ${provCfg.label} and Federal tax brackets`}
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                    <div
+                      role="tooltip"
+                      className="pointer-events-none opacity-0 group-hover/tax:opacity-100 group-focus-within/tax:opacity-100 transition-opacity duration-150 fixed sm:absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl bg-slate-900 border border-slate-700 p-3 shadow-2xl text-[11px] text-slate-200 space-y-2"
+                    >
+                      <div>
+                        <div className="font-semibold text-emerald-300 flex justify-between">
+                          <span>{provCfg.label} Brackets</span>
+                          <span className="text-slate-400 font-normal">
+                            BPA ${provCfg.bpa.toLocaleString('en-CA')}
+                          </span>
+                        </div>
+                        <div className="mt-1 space-y-0.5 tabular-nums">
+                          {provLines.map((line) => (
+                            <div key={line.range} className="flex justify-between text-slate-300">
+                              <span>{line.range}</span>
+                              <span className="font-semibold text-slate-100">{line.ratePct}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="pt-1.5 border-t border-slate-800">
+                        <div className="font-semibold text-sky-300 flex justify-between">
+                          <span>Federal Brackets</span>
+                          <span className="text-slate-400 font-normal">
+                            BPA ${FEDERAL_BPA.toLocaleString('en-CA')}
+                          </span>
+                        </div>
+                        <div className="mt-1 space-y-0.5 tabular-nums">
+                          {fedLines.map((line) => (
+                            <div key={line.range} className="flex justify-between text-slate-300">
+                              <span>{line.range}</span>
+                              <span className="font-semibold text-slate-100">{line.ratePct}</span>
+                            </div>
+                          ))}
+                        </div>
+                        {provCfg.federalAbatement && (
+                          <div className="mt-1 text-[10px] text-amber-300">
+                            Includes {(provCfg.federalAbatement * 100).toFixed(1)}% Quebec federal tax abatement.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <select
+                  value={params.province}
+                  title={summaryTitle}
+                  onChange={(e) => update('province', e.target.value as ProvinceCode)}
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  {PROVINCE_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {code} — {PROVINCE_LABELS[code]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })()}
+          <div className="space-y-1">
+            <span className="text-[11px] text-slate-400 block truncate">Filing Status</span>
+            <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-[11px]">
+              {(['single', 'couple'] as FilingStatus[]).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => update('filingStatus', status)}
+                  className={`py-0.5 rounded font-medium capitalize transition cursor-pointer ${
+                    params.filingStatus === status
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {status === 'single' ? 'Single' : 'Couple'}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           <NumberField
@@ -288,14 +400,19 @@ export function Sidebar({
         </div>
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
           <div>
-            <span className="font-semibold text-emerald-300">Tax Drag %:</span>{' '}
-            Grosses up Non-Registered withdrawals (<code className="text-slate-200">net / (1 - tax)</code>).{' '}
-            <strong className="text-slate-200">TFSA</strong> withdrawals are tax-free (0%);{' '}
-            <strong className="text-slate-200">RRSP</strong> withdrawals are taxed as ordinary income at 2× Tax Drag (capped at 45%).
+            <span className="font-semibold text-emerald-300">Canadian Tax Brackets:</span>{' '}
+            Uses Federal + {PROVINCE_LABELS[params.province]} progressive brackets (indexed to inflation, including Basic Personal Amount{params.province === 'QC' ? ' & 16.5% QC abatement' : ''}).{' '}
+            <strong className="text-slate-200">Couple</strong> splits taxable income 50/50. Income stacks YTD across each 12-month year.
+          </div>
+          <div>
+            <span className="font-semibold text-amber-300">Non-Reg Cost Basis %:</span>{' '}
+            Starting Adjusted Cost Base (ACB) fraction of Non-Reg funds. Only the gain above ACB is taxed (50% inclusion).{' '}
+            <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
+            <strong className="text-slate-200">TFSA</strong> is 0%.
           </div>
           <div>
             <span className="font-semibold text-sky-300">CPP/OAS &amp; Start Year:</span>{' '}
-            Annual government pension in today&apos;s CAD, indexed to inflation and subtracted from monthly expenses starting in the selected retirement year.
+            Annual government pension in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in the selected year.
           </div>
         </div>
       </CollapsibleSection>
@@ -621,6 +738,20 @@ export function Sidebar({
           </select>
         </label>
 
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">5-Yr Reserve Role</span>
+          <select
+            value={params.cashReserveMode}
+            onChange={(e) =>
+              update('cashReserveMode', e.target.value as CashReserveMode)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="dynamic_bucket">Dynamic Bucket</option>
+            <option value="spend_first">Spend First (Yr 1–5)</option>
+          </select>
+        </label>
+
         {/* Live Withdrawal Strategy Explanation */}
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
           <div className="flex items-start justify-between gap-2">
@@ -646,20 +777,6 @@ export function Sidebar({
           </div>
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">5-Yr Reserve Role</span>
-          <select
-            value={params.cashReserveMode}
-            onChange={(e) =>
-              update('cashReserveMode', e.target.value as CashReserveMode)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="dynamic_bucket">Dynamic Bucket</option>
-            <option value="spend_first">Spend First (Yr 1–5)</option>
-          </select>
-        </label>
-
         {/* Account Withdrawal Order (Drag to Reorder) */}
         <div className="space-y-1.5 pt-1">
           <div className="flex items-center justify-between">
@@ -671,7 +788,6 @@ export function Sidebar({
           <div className="space-y-1.5">
             {params.withdrawalOrder.map((acct, index) => {
               const meta = ACCOUNT_META[acct];
-              const effTax = getAccountTaxRate(acct, params.taxDrag);
               const moveItem = (fromIdx: number, toIdx: number) => {
                 if (toIdx < 0 || toIdx >= params.withdrawalOrder.length || fromIdx === toIdx) {
                   return;
@@ -715,14 +831,14 @@ export function Sidebar({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                        effTax === 0
+                        acct === 'tfsa'
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : acct === 'rrsp'
                             ? 'bg-amber-500/15 text-amber-300'
                             : 'bg-sky-500/15 text-sky-300'
                       }`}
                     >
-                      {(effTax * 100).toFixed(1).replace(/\.0$/, '')}% tax
+                      {meta.badge}
                     </span>
                     <button
                       type="button"

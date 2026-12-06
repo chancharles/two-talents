@@ -68,6 +68,20 @@ export type RebalanceMode = 'annual' | 'threshold' | 'none';
 
 export type AccountType = 'non_reg' | 'tfsa' | 'rrsp';
 
+export type ProvinceCode =
+  | 'ON'
+  | 'BC'
+  | 'AB'
+  | 'QC'
+  | 'MB'
+  | 'SK'
+  | 'NS'
+  | 'NB'
+  | 'NL'
+  | 'PE';
+
+export type FilingStatus = 'single' | 'couple';
+
 export interface SimulationParams {
   // Accounts & FX
   nonRegCad: number;
@@ -81,7 +95,9 @@ export interface SimulationParams {
   annualSpendingCad: number;
   inflationRate: number;
   horizonYears: number;
-  taxDrag: number;
+  province: ProvinceCode;
+  filingStatus: FilingStatus;
+  nonRegInitialAcbPct: number;
   cppOasAnnualCad: number;
   cppOasStartYear: number;
 

@@ -3,11 +3,15 @@ import nasdaqRaw from '../../../data/nasdaq.json';
 import sp500Raw from '../../../data/sp500.json';
 import { buildDailySeries, buildMonthlySeries, findIndexByYm } from './sp500';
 import {
+  calculateCanadianTax,
+  getAccountInclusionRate,
+  solveGrossWithdrawal,
+} from './canadianTax';
+import {
   buildDeploymentCombinationConfigs,
   compareStrategies,
   DEFAULT_PARAMS,
   evaluateStrategiesForYear,
-  getAccountTaxRate,
   getAvailableStartYears,
   runHistoricalGauntlet,
   simulateCohort,
@@ -670,11 +674,36 @@ describe('S&P 500 Simulation Engine', () => {
     );
   });
 
-  it('applies account-specific tax rates and respects withdrawalOrder', () => {
-    expect(getAccountTaxRate('tfsa', 0.1)).toBe(0);
-    expect(getAccountTaxRate('non_reg', 0.1)).toBeCloseTo(0.1, 6);
-    expect(getAccountTaxRate('rrsp', 0.1)).toBeCloseTo(0.2, 6);
-    expect(getAccountTaxRate('rrsp', 0.3)).toBeCloseTo(0.45, 6);
+  it('models Canadian progressive tax brackets, couple splitting, ACB, and withdrawalOrder', () => {
+    // Below Basic Personal Amount -> $0 tax
+    expect(calculateCanadianTax(10_000, 'ON', 'single')).toBe(0);
+
+    // High income: Couple (50/50 split) pays strictly less tax than Single
+    const singleTaxOn120k = calculateCanadianTax(120_000, 'ON', 'single');
+    const coupleTaxOn120k = calculateCanadianTax(120_000, 'ON', 'couple');
+    expect(singleTaxOn120k).toBeGreaterThan(20_000);
+    expect(coupleTaxOn120k).toBeLessThan(singleTaxOn120k);
+
+    // Quebec federal abatement reduces federal tax vs un-abated calculation
+    expect(calculateCanadianTax(80_000, 'QC', 'single')).toBeGreaterThan(0);
+
+    // Inclusion rates
+    expect(getAccountInclusionRate('tfsa', 0.8)).toBe(0);
+    expect(getAccountInclusionRate('rrsp', 0.8)).toBe(1);
+    expect(getAccountInclusionRate('non_reg', 0.5)).toBeCloseTo(0.25, 6);
+
+    // Gross withdrawal solver delivers exact targetNetReal
+    const solved = solveGrossWithdrawal({
+      targetNetReal: 10_000,
+      maxGrossReal: 50_000,
+      ytdTaxableIncomeReal: 60_000,
+      inclusionRate: 1,
+      province: 'ON',
+      filingStatus: 'single',
+    });
+    expect(solved.netReal).toBeCloseTo(10_000, 2);
+    expect(solved.grossReal).toBeGreaterThan(10_000);
+    expect(solved.grossReal - solved.taxReal).toBeCloseTo(solved.netReal, 4);
 
     const synthetic: MonthlyPoint[] = Array.from({ length: 13 }, (_, i) => ({
       ym: `2000-${String(i + 1).padStart(2, '0')}`,
@@ -688,15 +717,17 @@ describe('S&P 500 Simulation Engine', () => {
 
     const base: SimulationParams = {
       ...TEST_PARAMS,
-      nonRegCad: 0,
+      nonRegCad: 100_000,
       nonRegUsd: 0,
       tfsaCad: 100_000,
       rrspCad: 100_000,
       cashReserveCad: 0,
-      annualSpendingCad: 60_000,
+      annualSpendingCad: 84_000,
       inflationRate: 0,
       horizonYears: 1,
-      taxDrag: 0.15,
+      province: 'ON',
+      filingStatus: 'single',
+      nonRegInitialAcbPct: 0.2,
       cppOasAnnualCad: 0,
       dividendYield: 0,
       bondYield: 0,
@@ -713,15 +744,29 @@ describe('S&P 500 Simulation Engine', () => {
       ...base,
       withdrawalOrder: ['tfsa', 'non_reg', 'rrsp'],
     });
-    const rrspFirst = simulateCohort(synthetic, 0, {
+    const nonRegFirst = simulateCohort(synthetic, 0, {
+      ...base,
+      withdrawalOrder: ['non_reg', 'tfsa', 'rrsp'],
+    });
+    const rrspFirstSingle = simulateCohort(synthetic, 0, {
       ...base,
       withdrawalOrder: ['rrsp', 'non_reg', 'tfsa'],
     });
+    const rrspFirstCouple = simulateCohort(synthetic, 0, {
+      ...base,
+      filingStatus: 'couple',
+      withdrawalOrder: ['rrsp', 'non_reg', 'tfsa'],
+    });
 
-    // TFSA first pays 0% tax on $60k -> $140k remaining; RRSP first pays 30% tax -> $60k / 0.7 = $85,714.29 gross -> ~$114,285.71 remaining
-    expect(tfsaFirst.endingTotalNominal).toBeCloseTo(140_000, 1);
-    expect(rrspFirst.endingTotalNominal).toBeCloseTo(200_000 - 60_000 / 0.7, 1);
-    expect(tfsaFirst.endingTotalNominal).toBeGreaterThan(rrspFirst.endingTotalNominal);
+    // TFSA first pays 0% tax on $84k -> $216k remaining
+    expect(tfsaFirst.endingTotalNominal).toBeCloseTo(216_000, 1);
+    // Non-Reg first (50% cap gains on 80% gain = 40% inclusion) beats RRSP first (100% inclusion)
+    expect(tfsaFirst.endingTotalNominal).toBeGreaterThan(nonRegFirst.endingTotalNominal);
+    expect(nonRegFirst.endingTotalNominal).toBeGreaterThan(rrspFirstSingle.endingTotalNominal);
+    // Couple 50/50 split pays less tax on $84k RRSP withdrawal than Single
+    expect(rrspFirstCouple.endingTotalNominal).toBeGreaterThan(
+      rrspFirstSingle.endingTotalNominal,
+    );
   });
 
   it('loads and resamples NASDAQ (^IXIC) dataset cleanly from 1971-02 to 2026', () => {

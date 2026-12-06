@@ -32,7 +32,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [params, setParams] = useState<SimulationParams>(() => loadSavedParams(DEFAULT_PARAMS));
-  const debouncedParams = useDebouncedValue(params, 200);
+  const debouncedParams = useDebouncedValue(params, 500);
   const isUpdating = debouncedParams !== params;
   const [realMode, setRealMode] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('gauntlet');
@@ -216,8 +216,8 @@ export function App() {
 
         <div className="flex-1 min-w-0 relative">
           {isUpdating && (
-            <div className="pointer-events-none fixed bottom-4 right-4 z-30 inline-flex items-center gap-2 rounded-xl bg-slate-900/95 border border-emerald-500/40 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-sm">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <div className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-2.5 rounded-full bg-slate-900/95 border border-emerald-400/60 px-5 py-2.5 text-sm font-semibold text-emerald-300 shadow-2xl shadow-emerald-950/60 backdrop-blur-md">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
               Updating simulation...
             </div>
           )}

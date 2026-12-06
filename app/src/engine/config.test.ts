@@ -1,12 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import rawSimulationConfig from '../../../simulation.config.json';
+import {
+  FEDERAL_BRACKETS,
+  PROVINCE_CODES,
+  PROVINCIAL_TAX_CONFIG,
+} from './canadianTax';
 import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from './config';
 
 describe('simulation.config.json loader & validator', () => {
   it('loads baseline defaults cleanly from simulation.config.json', () => {
-    expect(INITIAL_SIMULATION_PARAMS).toEqual(rawSimulationConfig);
+    const { taxBrackets: _taxBrackets, ...expectedParams } = rawSimulationConfig;
+    expect(INITIAL_SIMULATION_PARAMS).toEqual(expectedParams);
     expect(INITIAL_SIMULATION_PARAMS.simulationGranularity).toBe('daily');
     expect(INITIAL_SIMULATION_PARAMS.withdrawalOrder).toEqual(['non_reg', 'rrsp', 'tfsa']);
+    expect(INITIAL_SIMULATION_PARAMS.province).toBe('ON');
+    expect(INITIAL_SIMULATION_PARAMS.filingStatus).toBe('couple');
+    expect(INITIAL_SIMULATION_PARAMS.nonRegInitialAcbPct).toBe(0.5);
+  });
+
+  it('loads federal and all provincial tax brackets from simulation.config.json', () => {
+    expect(FEDERAL_BRACKETS.length).toBeGreaterThanOrEqual(5);
+    expect(FEDERAL_BRACKETS[FEDERAL_BRACKETS.length - 1].upTo).toBe(Infinity);
+    for (const code of PROVINCE_CODES) {
+      const cfg = PROVINCIAL_TAX_CONFIG[code];
+      expect(cfg.brackets.length).toBeGreaterThanOrEqual(3);
+      expect(cfg.brackets[cfg.brackets.length - 1].upTo).toBe(Infinity);
+      expect(cfg.bpa).toBeGreaterThan(0);
+    }
   });
 
   it('rejects non-object inputs', () => {
@@ -136,5 +156,28 @@ describe('simulation.config.json loader & validator', () => {
         withdrawalOrder: 'non_reg',
       }),
     ).toThrow(/withdrawalOrder/);
+  });
+
+  it('validates province, filingStatus, and nonRegInitialAcbPct', () => {
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        province: 'NY',
+      }),
+    ).toThrow(/province/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        filingStatus: 'household',
+      }),
+    ).toThrow(/filingStatus/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        nonRegInitialAcbPct: Number.NaN,
+      }),
+    ).toThrow(/nonRegInitialAcbPct/);
   });
 });

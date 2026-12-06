@@ -1,9 +1,12 @@
 import rawSimulationConfig from '../../../simulation.config.json';
+import { PROVINCE_CODES } from './canadianTax';
 import type {
   AccountType,
   CashReserveMode,
   DeploymentStrategy,
+  FilingStatus,
   MarketTimingStrategy,
+  ProvinceCode,
   RebalanceMode,
   SimulationGranularity,
   SimulationParams,
@@ -11,6 +14,7 @@ import type {
 } from './types';
 
 const ACCOUNT_TYPES: readonly AccountType[] = ['non_reg', 'tfsa', 'rrsp'] as const;
+const FILING_STATUSES: readonly FilingStatus[] = ['single', 'couple'] as const;
 
 const REBALANCE_MODES = ['annual', 'threshold', 'none'] as const;
 const DEPLOYMENT_STRATEGIES = [
@@ -102,7 +106,9 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
     annualSpendingCad: readFiniteNumber(obj, 'annualSpendingCad'),
     inflationRate: readFiniteNumber(obj, 'inflationRate'),
     horizonYears: readFiniteNumber(obj, 'horizonYears'),
-    taxDrag: readFiniteNumber(obj, 'taxDrag'),
+    province: readEnumValue<ProvinceCode>(obj, 'province', PROVINCE_CODES),
+    filingStatus: readEnumValue<FilingStatus>(obj, 'filingStatus', FILING_STATUSES),
+    nonRegInitialAcbPct: readFiniteNumber(obj, 'nonRegInitialAcbPct'),
     cppOasAnnualCad: readFiniteNumber(obj, 'cppOasAnnualCad'),
     cppOasStartYear: readFiniteNumber(obj, 'cppOasStartYear'),
 
