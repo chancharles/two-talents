@@ -1,18 +1,23 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  BookOpen,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   Info,
   RotateCcw,
 } from 'lucide-react';
-import { DEFAULT_PARAMS, getStartingInvestableCad } from '../engine/simulator';
+import { getAccountTaxRate, getStartingInvestableCad } from '../engine/simulator';
 import {
   CASH_RESERVE_MODE_DOCS,
+  DEPLOYMENT_STRATEGY_DOCS,
+  MARKET_TIMING_STRATEGY_DOCS,
   REBALANCE_MODE_DOCS,
   WITHDRAWAL_STRATEGY_DOCS,
 } from '../engine/strategyDocs';
 import type {
+  AccountType,
   CashReserveMode,
   DeploymentStrategy,
   MarketTimingStrategy,
@@ -27,8 +32,26 @@ import { RangeSlider } from './RangeSlider';
 interface SidebarProps {
   params: SimulationParams;
   onChange: (next: SimulationParams) => void;
-  onOpenStrategyGuide: () => void;
+  onReset: () => void;
 }
+
+const ACCOUNT_META: Record<
+  AccountType,
+  { label: string; taxNote: string }
+> = {
+  non_reg: {
+    label: 'Non-Registered',
+    taxNote: 'Capital gains / tax drag rate',
+  },
+  rrsp: {
+    label: 'RRSP / RRIF',
+    taxNote: 'Ordinary income (2× tax drag, max 45%)',
+  },
+  tfsa: {
+    label: 'TFSA',
+    taxNote: 'Tax-free (0%)',
+  },
+};
 
 function formatGlidepathStep(months: number): string {
   if (months === 1) return 'Every 1 mo (Monthly)';
@@ -41,22 +64,27 @@ function formatGlidepathStep(months: number): string {
 export function Sidebar({
   params,
   onChange,
-  onOpenStrategyGuide,
+  onReset,
 }: SidebarProps) {
   const investableCad = getStartingInvestableCad(params);
   const totalWealthCad = investableCad + params.cashReserveCad;
   const activeWithdrawalDoc = WITHDRAWAL_STRATEGY_DOCS[params.withdrawalStrategy];
   const activeReserveDoc = CASH_RESERVE_MODE_DOCS[params.cashReserveMode];
   const activeRebalanceDoc = REBALANCE_MODE_DOCS[params.rebalanceMode];
+  const activeDeploymentDoc = DEPLOYMENT_STRATEGY_DOCS[params.deploymentStrategy];
+  const activeMarketTimingDoc = MARKET_TIMING_STRATEGY_DOCS[params.marketTimingStrategy];
   const isDipBuyAthSell = params.marketTimingStrategy === 'dip_buy_ath_sell';
 
   const [openSections, setOpenSections] = useState({
+    granularity: false,
     accounts: true,
     spending: true,
     allocation: true,
     deployment: true,
     drawdown: true,
   });
+
+  const [draggedAccount, setDraggedAccount] = useState<AccountType | null>(null);
 
   const toggleSection = (key: keyof typeof openSections) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -83,9 +111,9 @@ export function Sidebar({
         </div>
         <button
           type="button"
-          onClick={() => onChange(DEFAULT_PARAMS)}
+          onClick={onReset}
           className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
-          title="Reset to simulation.config.json defaults"
+          title="Reset to simulation.config.json defaults and clear saved changes"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           Reset
@@ -120,13 +148,45 @@ export function Sidebar({
         </div>
       </div>
 
+      {/* 0. Simulation Granularity (collapsed by default) */}
+      <CollapsibleSection
+        title="Simulation Granularity"
+        badge={params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}
+        isOpen={openSections.granularity}
+        onToggle={() => toggleSection('granularity')}
+        withBorder={false}
+      >
+        <div className="space-y-1">
+          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
+            {(['monthly', 'daily'] as SimulationGranularity[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => update('simulationGranularity', mode)}
+                className={`py-1.5 rounded-md font-medium capitalize transition cursor-pointer ${
+                  params.simulationGranularity === mode
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {mode === 'monthly' ? 'By Month' : 'By Day'}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-400 leading-snug">
+            {params.simulationGranularity === 'daily'
+              ? 'Evaluates market-timing triggers, drawdowns, and threshold rebalancing on every trading day.'
+              : 'Evaluates market-timing triggers and drawdowns at each month-end close.'}
+          </p>
+        </div>
+      </CollapsibleSection>
+
       {/* 1. Accounts & FX */}
       <CollapsibleSection
         title="Accounts & Currency"
         badge={formatCad(totalWealthCad, true)}
         isOpen={openSections.accounts}
         onToggle={() => toggleSection('accounts')}
-        withBorder={false}
       >
         <div className="grid grid-cols-2 gap-2.5">
           <NumberField
@@ -163,7 +223,6 @@ export function Sidebar({
             label="USD / CAD FX"
             value={params.fxUsdToCad}
             step={0.02}
-            min={0.8}
             max={2.0}
             onChange={(v) => update('fxUsdToCad', v)}
           />
@@ -173,7 +232,7 @@ export function Sidebar({
       {/* 2. Spending, Inflation & Tax */}
       <CollapsibleSection
         title="Runway, Spending & Inflation"
-        badge={`${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
+        badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
         isOpen={openSections.spending}
         onToggle={() => toggleSection('spending')}
       >
@@ -199,7 +258,6 @@ export function Sidebar({
           <NumberField
             label="Runway (Years)"
             value={params.horizonYears}
-            min={10}
             max={60}
             step={5}
             onChange={(v) => update('horizonYears', v)}
@@ -207,7 +265,6 @@ export function Sidebar({
           <NumberField
             label="Tax Drag (%)"
             value={Number((params.taxDrag * 100).toFixed(1))}
-            min={0}
             max={40}
             step={1}
             onChange={(v) => update('taxDrag', v / 100)}
@@ -217,7 +274,6 @@ export function Sidebar({
           <NumberField
             label="CPP/OAS (CAD/yr)"
             value={params.cppOasAnnualCad}
-            min={0}
             max={50_000}
             step={2_000}
             onChange={(v) => update('cppOasAnnualCad', v)}
@@ -225,11 +281,22 @@ export function Sidebar({
           <NumberField
             label="CPP/OAS Start Yr"
             value={params.cppOasStartYear}
-            min={1}
             max={35}
             step={1}
             onChange={(v) => update('cppOasStartYear', v)}
           />
+        </div>
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="font-semibold text-emerald-300">Tax Drag %:</span>{' '}
+            Grosses up Non-Registered withdrawals (<code className="text-slate-200">net / (1 - tax)</code>).{' '}
+            <strong className="text-slate-200">TFSA</strong> withdrawals are tax-free (0%);{' '}
+            <strong className="text-slate-200">RRSP</strong> withdrawals are taxed as ordinary income at 2× Tax Drag (capped at 45%).
+          </div>
+          <div>
+            <span className="font-semibold text-sky-300">CPP/OAS &amp; Start Year:</span>{' '}
+            Annual government pension in today&apos;s CAD, indexed to inflation and subtracted from monthly expenses starting in the selected retirement year.
+          </div>
         </div>
       </CollapsibleSection>
 
@@ -253,14 +320,12 @@ export function Sidebar({
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex gap-2 items-start">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
           <span>
-            <strong>^GSPC Caveat:</strong> <code>data/sp500.json</code> is price-only
-            (excludes dividends). Add an annual dividend yield below to model
-            total equity returns.
+            <strong>Price-Only Index Caveat:</strong> <code>data/sp500.json</code> (<code>^GSPC</code>) and <code>data/nasdaq.json</code> (<code>^IXIC</code>) are price-only (exclude dividends). Add an annual dividend yield below to model total equity returns.
           </span>
         </div>
 
         <SliderField
-          label="S&P 500 Dividend Yield Add-Back"
+          label="Equity Dividend Yield Add-Back"
           display={formatPct(params.dividendYield, 2)}
           min={0}
           max={0.05}
@@ -272,7 +337,6 @@ export function Sidebar({
           <NumberField
             label="Bond %"
             value={Number((params.bondYield * 100).toFixed(1))}
-            min={0}
             max={10}
             step={0.5}
             onChange={(v) => update('bondYield', v / 100)}
@@ -280,7 +344,6 @@ export function Sidebar({
           <NumberField
             label="Cash %"
             value={Number((params.cashYield * 100).toFixed(1))}
-            min={0}
             max={10}
             step={0.5}
             onChange={(v) => update('cashYield', v / 100)}
@@ -288,11 +351,21 @@ export function Sidebar({
           <NumberField
             label="MER %"
             value={Number((params.mer * 100).toFixed(2))}
-            min={0}
             max={2}
             step={0.05}
             onChange={(v) => update('mer', v / 100)}
           />
+        </div>
+
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="font-semibold text-amber-300">Bond %:</span>{' '}
+            Annual nominal return assumed for the Fixed Income / Bond sleeve, compounded each period (net of MER).
+          </div>
+          <div>
+            <span className="font-semibold text-emerald-300">MER %:</span>{' '}
+            Annual Management Expense Ratio deducted continuously (<code className="text-slate-200">MER / 12</code> per month) from both Equity and Bond sleeves (not cash).
+          </div>
         </div>
 
         <label className="block space-y-1">
@@ -491,29 +564,31 @@ export function Sidebar({
           </div>
         )}
 
-        <div className="space-y-1">
-          <span className="text-xs text-slate-300 block">Simulation Granularity</span>
-          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
-            {(['monthly', 'daily'] as SimulationGranularity[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => update('simulationGranularity', mode)}
-                className={`py-1.5 rounded-md font-medium capitalize transition cursor-pointer ${
-                  params.simulationGranularity === mode
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {mode === 'monthly' ? 'By Month' : 'By Day'}
-              </button>
-            ))}
+        {/* Live Deployment Strategy Explanation */}
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
+          <div>
+            <div className="font-semibold text-violet-300">
+              {isDipBuyAthSell
+                ? 'Entry Controlled by Market Timing'
+                : activeDeploymentDoc.title}
+            </div>
+            <div className="text-slate-400 mt-0.5">
+              {isDipBuyAthSell
+                ? 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%) overrides Capital Deployment.'
+                : activeDeploymentDoc.tagline}
+            </div>
           </div>
-          <p className="text-[11px] text-slate-400 leading-snug">
-            {params.simulationGranularity === 'daily'
-              ? 'Evaluates market-timing triggers, drawdowns, and threshold rebalancing on every trading day.'
-              : 'Evaluates market-timing triggers and drawdowns at each month-end close.'}
-          </p>
+          {!isDipBuyAthSell && (
+            <p className="text-slate-300 leading-relaxed">
+              {activeDeploymentDoc.summary}
+            </p>
+          )}
+          <div className="pt-1.5 border-t border-slate-800/80 text-slate-300 leading-relaxed">
+            <span className="font-semibold text-sky-300">
+              Market Timing ({activeMarketTimingDoc.title}):
+            </span>{' '}
+            {activeMarketTimingDoc.summary}
+          </div>
         </div>
       </CollapsibleSection>
 
@@ -522,16 +597,6 @@ export function Sidebar({
         title="Drawdown Strategy"
         isOpen={openSections.drawdown}
         onToggle={() => toggleSection('drawdown')}
-        headerAction={
-          <button
-            type="button"
-            onClick={onOpenStrategyGuide}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 transition cursor-pointer shrink-0"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            Compare all
-          </button>
-        }
       >
 
         <label className="block space-y-1">
@@ -579,14 +644,6 @@ export function Sidebar({
             </span>{' '}
             {activeReserveDoc.tagline}
           </div>
-          <button
-            type="button"
-            onClick={onOpenStrategyGuide}
-            className="w-full mt-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 py-1.5 font-medium transition cursor-pointer"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
-            Compare All Withdrawal Strategies
-          </button>
         </div>
 
         <label className="block space-y-1">
@@ -602,6 +659,95 @@ export function Sidebar({
             <option value="spend_first">Spend First (Yr 1–5)</option>
           </select>
         </label>
+
+        {/* Account Withdrawal Order (Drag to Reorder) */}
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-300">
+              Account Withdrawal Order
+            </span>
+            <span className="text-[10px] text-slate-500">Drag to reorder</span>
+          </div>
+          <div className="space-y-1.5">
+            {params.withdrawalOrder.map((acct, index) => {
+              const meta = ACCOUNT_META[acct];
+              const effTax = getAccountTaxRate(acct, params.taxDrag);
+              const moveItem = (fromIdx: number, toIdx: number) => {
+                if (toIdx < 0 || toIdx >= params.withdrawalOrder.length || fromIdx === toIdx) {
+                  return;
+                }
+                const next = [...params.withdrawalOrder];
+                const [moved] = next.splice(fromIdx, 1);
+                next.splice(toIdx, 0, moved);
+                update('withdrawalOrder', next);
+              };
+
+              return (
+                <div
+                  key={acct}
+                  draggable
+                  onDragStart={() => setDraggedAccount(acct)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (!draggedAccount || draggedAccount === acct) return;
+                    const fromIdx = params.withdrawalOrder.indexOf(draggedAccount);
+                    const toIdx = params.withdrawalOrder.indexOf(acct);
+                    moveItem(fromIdx, toIdx);
+                    setDraggedAccount(null);
+                  }}
+                  onDragEnd={() => setDraggedAccount(null)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition cursor-grab active:cursor-grabbing ${
+                    draggedAccount === acct
+                      ? 'bg-emerald-500/15 border-emerald-500/60 opacity-75'
+                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                  }`}
+                  title={meta.taxNote}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-300 text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                      {index + 1}
+                    </span>
+                    <span className="font-medium text-slate-200 truncate">
+                      {meta.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                        effTax === 0
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : acct === 'rrsp'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {(effTax * 100).toFixed(1).replace(/\.0$/, '')}% tax
+                    </span>
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => moveItem(index, index - 1)}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                      aria-label={`Move ${meta.label} up`}
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === params.withdrawalOrder.length - 1}
+                      onClick={() => moveItem(index, index + 1)}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                      aria-label={`Move ${meta.label} down`}
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </CollapsibleSection>
     </aside>
   );
@@ -662,7 +808,6 @@ interface NumberFieldProps {
   label: string;
   value: number;
   step?: number;
-  min?: number;
   max?: number;
   onChange: (value: number) => void;
 }
@@ -671,23 +816,43 @@ function NumberField({
   label,
   value,
   step = 1,
-  min = 0,
   max,
   onChange,
 }: NumberFieldProps) {
+  const [draft, setDraft] = useState(String(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const isFocused =
+      typeof document !== 'undefined' && document.activeElement === inputRef.current;
+    if (!isFocused || Number(draft) !== value) {
+      if (!isFocused) {
+        setDraft(String(value));
+      }
+    }
+  }, [value, draft]);
+
   return (
     <label className="block space-y-1">
       <span className="text-[11px] text-slate-400 block truncate">{label}</span>
       <input
+        ref={inputRef}
         type="number"
-        value={value}
+        value={draft}
         step={step}
-        min={min}
         max={max}
         onChange={(e) => {
-          const parsed = Number(e.target.value);
+          const raw = e.target.value;
+          setDraft(raw);
+          if (raw.trim() === '') return;
+          const parsed = Number(raw);
           if (Number.isFinite(parsed)) {
-            onChange(Math.max(min, max !== undefined ? Math.min(max, parsed) : parsed));
+            onChange(max !== undefined ? Math.min(max, parsed) : parsed);
+          }
+        }}
+        onBlur={() => {
+          if (draft.trim() === '' || !Number.isFinite(Number(draft))) {
+            setDraft(String(value));
           }
         }}
         className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"

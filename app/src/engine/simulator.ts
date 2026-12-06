@@ -1,14 +1,13 @@
 import { INITIAL_SIMULATION_PARAMS } from './config';
 import { describeHistoricalEra, findDailyMonthEndIndex } from './sp500';
 import type {
+  AccountType,
   CohortResult,
   DailyPoint,
   DeploymentCombinationConfig,
   DeploymentStrategy,
   DipBuyAthSellState,
   FundingSource,
-  GameDecision,
-  GameState,
   GauntletSummary,
   MarketTimingStrategy,
   MonthlyPoint,
@@ -20,6 +19,33 @@ import type {
 } from './types';
 
 export const DEFAULT_PARAMS: SimulationParams = INITIAL_SIMULATION_PARAMS;
+
+export function getAccountTaxRate(account: AccountType, taxDrag: number): number {
+  const baseTax = Math.min(0.45, Math.max(0, taxDrag));
+  if (account === 'tfsa') return 0;
+  if (account === 'non_reg') return baseTax;
+  // RRSP/RRIF withdrawals are 100% taxable as ordinary income (~2x non-reg capital gains rate, capped at 45%)
+  return Math.min(0.45, baseTax * 2);
+}
+
+function initAccountBalances(params: SimulationParams): Record<AccountType, number> {
+  return {
+    non_reg: Math.max(0, params.nonRegCad + params.nonRegUsd * params.fxUsdToCad),
+    tfsa: Math.max(0, params.tfsaCad),
+    rrsp: Math.max(0, params.rrspCad),
+  };
+}
+
+function scaleAccountBalances(
+  balances: Record<AccountType, number>,
+  factor: number,
+): Record<AccountType, number> {
+  return {
+    non_reg: Math.max(0, balances.non_reg * factor),
+    tfsa: Math.max(0, balances.tfsa * factor),
+    rrsp: Math.max(0, balances.rrsp * factor),
+  };
+}
 
 function getDrawdownExitThreshold(params: SimulationParams): number {
   return -Math.abs(params.drawdownExitDropPct);
@@ -213,6 +239,7 @@ interface StepMonthContext {
   bonds: number;
   cashReserve: number;
   undeployedCash: number;
+  accountBalances: Record<AccountType, number>;
   realPeak: number;
   spendingScale: number;
   tranchesTriggered: number;
@@ -221,7 +248,6 @@ interface StepMonthContext {
   drawdownExitArmed: boolean;
   dipBuyAthSellState: DipBuyAthSellState;
   params: SimulationParams;
-  overrideDecision?: GameDecision;
 }
 
 interface StepMonthOutput {
@@ -229,6 +255,7 @@ interface StepMonthOutput {
   bonds: number;
   cashReserve: number;
   undeployedCash: number;
+  accountBalances: Record<AccountType, number>;
   realPeak: number;
   localPeakSp500: number;
   spendingScale: number;
@@ -306,21 +333,23 @@ function applyMonthlyCashflowsAndRebalance(input: {
   bonds: number;
   cashReserve: number;
   undeployedCash: number;
+  accountBalances: Record<AccountType, number>;
   realPeak: number;
   spendingScale: number;
-  overrideDecision?: GameDecision;
 }): {
   equities: number;
   bonds: number;
   cashReserve: number;
   undeployedCash: number;
+  accountBalances: Record<AccountType, number>;
   realPeak: number;
   spendingScale: number;
   snapshot: MonthlySnapshot;
   depleted: boolean;
 } {
-  const { params, monthOffset, ym, close, localDrawdown, overrideDecision } = input;
+  const { params, monthOffset, ym, close, localDrawdown } = input;
   let { equities, bonds, cashReserve, undeployedCash, realPeak, spendingScale } = input;
+  let accountBalances = { ...input.accountBalances };
 
   // 3. Inflation factor & monthly spending need
   const cpiFactor = Math.pow(1 + params.inflationRate, monthOffset / 12);
@@ -328,7 +357,6 @@ function applyMonthlyCashflowsAndRebalance(input: {
 
   // Guardrails adjustment at the start of each retirement year (after Year 1)
   if (
-    !overrideDecision &&
     (params.withdrawalStrategy === 'guardrails' ||
       params.withdrawalStrategy === 'cash_bucket_guardrails') &&
     monthOffset > 12 &&
@@ -345,8 +373,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
     }
   }
 
-  const effectiveScale = overrideDecision ? overrideDecision.spendingScale : spendingScale;
-  const grossSpendNominal = (params.annualSpendingCad / 12) * cpiFactor * effectiveScale;
+  const grossSpendNominal = (params.annualSpendingCad / 12) * cpiFactor * spendingScale;
   const cppOasOffsetNominal =
     yearNumber >= params.cppOasStartYear
       ? (params.cppOasAnnualCad / 12) * cpiFactor
@@ -359,27 +386,43 @@ function applyMonthlyCashflowsAndRebalance(input: {
   let depleted = false;
 
   const drawFromInvestable = (netAmount: number): number => {
-    const effectiveTax = Math.min(0.45, Math.max(0, params.taxDrag));
-    const grossRequired = netAmount / (1 - effectiveTax);
     const available = equities + bonds + undeployedCash;
-    if (available <= 0.01) return 0;
-    const grossTaken = Math.min(available, grossRequired);
-    const ratio = grossTaken / available;
-    equities *= 1 - ratio;
-    bonds *= 1 - ratio;
-    undeployedCash *= 1 - ratio;
-    return grossTaken * (1 - effectiveTax);
+    if (available <= 0.01 || netAmount <= 0.01) return 0;
+
+    let remainingNet = netAmount;
+    let totalGrossTaken = 0;
+    let totalNetDelivered = 0;
+
+    for (const acct of params.withdrawalOrder) {
+      if (remainingNet <= 0.01) break;
+      const bal = accountBalances[acct];
+      if (bal <= 0.01) continue;
+
+      const taxRate = getAccountTaxRate(acct, params.taxDrag);
+      const grossNeeded = remainingNet / (1 - taxRate);
+      const grossTaken = Math.min(bal, grossNeeded);
+      const netDelivered = grossTaken * (1 - taxRate);
+
+      accountBalances[acct] = Math.max(0, bal - grossTaken);
+      totalGrossTaken += grossTaken;
+      totalNetDelivered += netDelivered;
+      remainingNet = Math.max(0, remainingNet - netDelivered);
+    }
+
+    if (totalGrossTaken > 0) {
+      const ratio = Math.min(1, totalGrossTaken / available);
+      equities *= 1 - ratio;
+      bonds *= 1 - ratio;
+      undeployedCash *= 1 - ratio;
+    }
+
+    return totalNetDelivered;
   };
 
   if (netNeededNominal > 0) {
-    const manualMode = overrideDecision?.fundingSource ?? 'auto';
     let preferCashReserve = false;
 
-    if (manualMode === 'cash_reserve') {
-      preferCashReserve = true;
-    } else if (manualMode === 'portfolio' || manualMode === 'refill_cash') {
-      preferCashReserve = false;
-    } else if (params.cashReserveMode === 'spend_first') {
+    if (params.cashReserveMode === 'spend_first') {
       preferCashReserve = cashReserve > 0.01;
     } else if (
       params.withdrawalStrategy === 'cash_bucket' ||
@@ -434,27 +477,30 @@ function applyMonthlyCashflowsAndRebalance(input: {
   // 5. Optional Cash Reserve Refill when market is healthy (Dynamic Bucket mode)
   const targetCashReal = params.cashReserveCad;
   const targetCashNominal = targetCashReal * cpiFactor;
-  const shouldManualRefill = overrideDecision?.fundingSource === 'refill_cash';
   const shouldAutoRefill =
-    !overrideDecision &&
     params.cashReserveMode === 'dynamic_bucket' &&
     (params.withdrawalStrategy === 'cash_bucket' ||
       params.withdrawalStrategy === 'cash_bucket_guardrails') &&
     localDrawdown >= -0.03 &&
     cashReserve < targetCashNominal;
 
-  if ((shouldManualRefill || shouldAutoRefill) && equities + bonds > 1) {
+  if (shouldAutoRefill && equities + bonds > 1) {
     const shortfall = Math.max(0, targetCashNominal - cashReserve);
-    const maxRefillStep = shouldManualRefill
-      ? shortfall
-      : Math.min(shortfall, targetCashNominal * (1 / 36));
+    const maxRefillStep = Math.min(shortfall, targetCashNominal * (1 / 36));
     const available = equities + bonds;
+    const totalInvestableBeforeRefill = available + undeployedCash;
     const refillAmount = Math.min(maxRefillStep, available * 0.25);
     if (refillAmount > 1) {
       const ratio = refillAmount / available;
       equities *= 1 - ratio;
       bonds *= 1 - ratio;
       cashReserve += refillAmount;
+      if (totalInvestableBeforeRefill > 0) {
+        accountBalances = scaleAccountBalances(
+          accountBalances,
+          Math.max(0, 1 - refillAmount / totalInvestableBeforeRefill),
+        );
+      }
     }
   }
 
@@ -465,18 +511,16 @@ function applyMonthlyCashflowsAndRebalance(input: {
     const glidepathTotalMonths = Math.max(1, Math.round(params.glidepathYears * 12));
     const glidepathInterval = Math.max(1, Math.round(params.glidepathStepMonths));
     const doGlidepathStep =
-      !overrideDecision &&
       params.deploymentStrategy === 'glidepath' &&
       params.marketTimingStrategy !== 'dip_buy_ath_sell' &&
       monthOffset <= glidepathTotalMonths &&
       (monthOffset % glidepathInterval === 0 || monthOffset === glidepathTotalMonths);
 
-    const doRebalance = overrideDecision
-      ? overrideDecision.rebalance && monthOffset % 12 === 0
-      : doGlidepathStep ||
-        (params.rebalanceMode === 'annual' && monthOffset % 12 === 0) ||
-        (params.rebalanceMode === 'threshold' &&
-          Math.abs(equities / investableActive - targetEqWeight) > 0.05);
+    const doRebalance =
+      doGlidepathStep ||
+      (params.rebalanceMode === 'annual' && monthOffset % 12 === 0) ||
+      (params.rebalanceMode === 'threshold' &&
+        Math.abs(equities / investableActive - targetEqWeight) > 0.05);
 
     if (doRebalance) {
       const rebalanced = rebalancePortfolio(equities, bonds, targetEqWeight);
@@ -524,6 +568,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
     bonds,
     cashReserve,
     undeployedCash,
+    accountBalances,
     realPeak,
     spendingScale,
     snapshot,
@@ -538,6 +583,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     bonds,
     cashReserve,
     undeployedCash,
+    accountBalances,
     realPeak,
     localPeakSp500,
     spendingScale,
@@ -562,10 +608,15 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     Math.pow(1 + Math.max(-0.5, params.bondYield), 1 / 12) * monthlyMerFactor - 1;
   const monthlyCashReturn = Math.pow(1 + Math.max(0, params.cashYield), 1 / 12) - 1;
 
+  const prevInvestable = equities + bonds + undeployedCash;
   equities = Math.max(0, equities * (1 + monthlyEquityReturn));
   bonds = Math.max(0, bonds * (1 + monthlyBondReturn));
   cashReserve = Math.max(0, cashReserve * (1 + monthlyCashReturn));
   undeployedCash = Math.max(0, undeployedCash * (1 + monthlyCashReturn));
+  const nextInvestable = equities + bonds + undeployedCash;
+  if (prevInvestable > 0) {
+    accountBalances = scaleAccountBalances(accountBalances, nextInvestable / prevInvestable);
+  }
 
   // 1b. Market Timing
   if (params.marketTimingStrategy === 'drawdown_exit') {
@@ -661,9 +712,9 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     bonds,
     cashReserve,
     undeployedCash,
+    accountBalances,
     realPeak,
     spendingScale,
-    overrideDecision: ctx.overrideDecision,
   });
 
   return {
@@ -671,6 +722,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     bonds: cashflowOut.bonds,
     cashReserve: cashflowOut.cashReserve,
     undeployedCash: cashflowOut.undeployedCash,
+    accountBalances: cashflowOut.accountBalances,
     realPeak: cashflowOut.realPeak,
     localPeakSp500,
     spendingScale: cashflowOut.spendingScale,
@@ -753,6 +805,7 @@ function simulateCohortDaily(
   let bonds = initialBuckets.bonds;
   let cashReserve = initialBuckets.cashReserve;
   let undeployedCash = initialBuckets.undeployedCash;
+  let accountBalances = initAccountBalances(params);
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -825,10 +878,15 @@ function simulateCohortDaily(
     const dailyBondReturn = Math.pow(monthlyBondFactor, 1 / daysInMonth) - 1;
     const dailyCashReturn = Math.pow(monthlyCashFactor, 1 / daysInMonth) - 1;
 
+    const prevInvestable = equities + bonds + undeployedCash;
     equities = Math.max(0, equities * (1 + dailyEquityReturn));
     bonds = Math.max(0, bonds * (1 + dailyBondReturn));
     cashReserve = Math.max(0, cashReserve * (1 + dailyCashReturn));
     undeployedCash = Math.max(0, undeployedCash * (1 + dailyCashReturn));
+    const nextInvestable = equities + bonds + undeployedCash;
+    if (prevInvestable > 0) {
+      accountBalances = scaleAccountBalances(accountBalances, nextInvestable / prevInvestable);
+    }
 
     if (day.close > localPeakSp500) {
       localPeakSp500 = day.close;
@@ -977,6 +1035,7 @@ function simulateCohortDaily(
         bonds,
         cashReserve,
         undeployedCash,
+        accountBalances,
         realPeak,
         spendingScale,
       });
@@ -985,6 +1044,7 @@ function simulateCohortDaily(
       bonds = cashflowOut.bonds;
       cashReserve = cashflowOut.cashReserve;
       undeployedCash = cashflowOut.undeployedCash;
+      accountBalances = cashflowOut.accountBalances;
       realPeak = cashflowOut.realPeak;
       spendingScale = cashflowOut.spendingScale;
 
@@ -1060,6 +1120,7 @@ export function simulateCohort(
   let bonds = initialBuckets.bonds;
   let cashReserve = initialBuckets.cashReserve;
   let undeployedCash = initialBuckets.undeployedCash;
+  let accountBalances = initAccountBalances(params);
 
   const startingInvestableCad = getStartingInvestableCad(params);
   const startingTotalCad = startingInvestableCad + params.cashReserveCad;
@@ -1116,6 +1177,7 @@ export function simulateCohort(
       bonds,
       cashReserve,
       undeployedCash,
+      accountBalances,
       realPeak,
       spendingScale,
       tranchesTriggered,
@@ -1130,6 +1192,7 @@ export function simulateCohort(
     bonds = out.bonds;
     cashReserve = out.cashReserve;
     undeployedCash = out.undeployedCash;
+    accountBalances = out.accountBalances;
     realPeak = out.realPeak;
     localPeakSp500 = out.localPeakSp500;
     spendingScale = out.spendingScale;
@@ -1553,209 +1616,3 @@ export function evaluateStrategiesForYear(
   };
 }
 
-export function initBlindGame(
-  series: MonthlyPoint[],
-  params: SimulationParams,
-  mode: 'any' | 'crash_only',
-  seed?: number,
-): GameState {
-  const targetMonths = Math.max(12, Math.round(params.horizonYears * 12));
-  const validIndices: number[] = [];
-
-  for (let i = 0; i < series.length - 1 - targetMonths; i += 1) {
-    const pt = series[i];
-    if (pt.year < 1928) continue;
-    if (pt.month !== 1 && pt.month !== 9 && pt.month !== 10) continue;
-
-    if (mode === 'crash_only') {
-      // Pick starts where S&P 500 experiences >= 20% drawdown within first 5 years
-      let minRatio = 1;
-      let peak = pt.close;
-      for (let m = 1; m <= 60; m += 1) {
-        const c = series[i + m].close;
-        if (c > peak) peak = c;
-        const dd = c / peak;
-        if (dd < minRatio) minRatio = dd;
-      }
-      if (minRatio > 0.8) continue;
-    }
-
-    validIndices.push(i);
-  }
-
-  const pool = validIndices.length > 0 ? validIndices : [12];
-  const roll = seed !== undefined ? Math.abs(Math.sin(seed) * 10000) % 1 : Math.random();
-  const startIdx = pool[Math.floor(roll * pool.length) % pool.length];
-  const startPt = series[startIdx];
-
-  const initialBuckets = initPortfolioBuckets(params);
-  const startingTotalCad = getStartingInvestableCad(params) + params.cashReserveCad;
-
-  return {
-    startIdx,
-    startYm: startPt.ym,
-    eraLabel: describeHistoricalEra(startPt.year, startPt.ym),
-    params,
-    currentMonthOffset: 0,
-    currentYear: 0,
-    equities: initialBuckets.equities,
-    bonds: initialBuckets.bonds,
-    cashReserve: initialBuckets.cashReserve,
-    undeployedCash: initialBuckets.undeployedCash,
-    realPeak: startingTotalCad,
-    reentryMonthsRemaining: 0,
-    reentrySpreadRemaining: 0,
-    drawdownExitArmed: startPt.marketDrawdown > getDrawdownExitThreshold(params),
-    dipBuyAthSellState: createInitialDipBuyAthSellState(startPt.ath),
-    finished: false,
-    survived: true,
-    depletionYear: null,
-    lastDecisionNote: 'Retirement begins. Year 0 initialized.',
-    snapshots: [
-      {
-        monthIndex: 0,
-        yearNumber: 0,
-        ym: startPt.ym,
-        equitiesNominal: initialBuckets.equities,
-        bondsNominal: initialBuckets.bonds,
-        cashReserveNominal: initialBuckets.cashReserve,
-        undeployedCashNominal: initialBuckets.undeployedCash,
-        totalNominal: startingTotalCad,
-        equitiesReal: initialBuckets.equities,
-        bondsReal: initialBuckets.bonds,
-        cashReserveReal: initialBuckets.cashReserve,
-        undeployedCashReal: initialBuckets.undeployedCash,
-        totalReal: startingTotalCad,
-        withdrawalNominal: 0,
-        withdrawalReal: 0,
-        fundingSource: 'portfolio',
-        sp500Close: startPt.close,
-        sp500Drawdown: 0,
-        portfolioRealDrawdown: 0,
-      },
-    ],
-  };
-}
-
-export function stepBlindGameYear(
-  state: GameState,
-  series: MonthlyPoint[],
-  decision: GameDecision,
-): GameState {
-  if (state.finished) return state;
-
-  const targetMonths = Math.max(12, Math.round(state.params.horizonYears * 12));
-  let {
-    equities,
-    bonds,
-    cashReserve,
-    undeployedCash,
-    realPeak,
-    reentryMonthsRemaining,
-    reentrySpreadRemaining,
-    drawdownExitArmed,
-    dipBuyAthSellState,
-    currentMonthOffset,
-    survived,
-    depletionYear,
-  } = state;
-  const snapshots = [...state.snapshots];
-
-  // Reconstruct local peak S&P 500 up to current month
-  let localPeakSp500 = series[state.startIdx].close;
-  for (let m = 1; m <= currentMonthOffset; m += 1) {
-    const c = series[state.startIdx + m].close;
-    if (c > localPeakSp500) localPeakSp500 = c;
-  }
-
-  let lastYearFunding: FundingSource = 'portfolio';
-  for (let step = 0; step < 12; step += 1) {
-    if (
-      currentMonthOffset >= targetMonths ||
-      state.startIdx + currentMonthOffset + 1 >= series.length
-    ) {
-      break;
-    }
-    currentMonthOffset += 1;
-    const pt = series[state.startIdx + currentMonthOffset];
-
-    const out = stepSingleMonth({
-      monthOffset: currentMonthOffset,
-      point: pt,
-      localPeakSp500,
-      equities,
-      bonds,
-      cashReserve,
-      undeployedCash,
-      realPeak,
-      spendingScale: decision.spendingScale,
-      tranchesTriggered: 0,
-      reentryMonthsRemaining,
-      reentrySpreadRemaining,
-      drawdownExitArmed,
-      dipBuyAthSellState,
-      params: state.params,
-      overrideDecision: decision,
-    });
-
-    equities = out.equities;
-    bonds = out.bonds;
-    cashReserve = out.cashReserve;
-    undeployedCash = out.undeployedCash;
-    realPeak = out.realPeak;
-    localPeakSp500 = out.localPeakSp500;
-    reentryMonthsRemaining = out.reentryMonthsRemaining;
-    reentrySpreadRemaining = out.reentrySpreadRemaining;
-    drawdownExitArmed = out.drawdownExitArmed;
-    dipBuyAthSellState = out.dipBuyAthSellState;
-    lastYearFunding = out.snapshot.fundingSource;
-    snapshots.push(out.snapshot);
-
-    if (out.depleted && survived) {
-      survived = false;
-      depletionYear = out.snapshot.yearNumber;
-    }
-  }
-
-  const currentYear = Math.ceil(currentMonthOffset / 12);
-  const finished =
-    !survived ||
-    currentMonthOffset >= targetMonths ||
-    state.startIdx + currentMonthOffset + 1 >= series.length;
-
-  const sourceText =
-    decision.fundingSource === 'auto'
-      ? `Autopilot (${lastYearFunding})`
-      : decision.fundingSource === 'cash_reserve'
-        ? 'Drew from 5-Yr Cash Reserve'
-        : decision.fundingSource === 'refill_cash'
-          ? 'Drew from Portfolio & Refilled Cash'
-          : 'Sold Portfolio Pro-Rata';
-
-  const spendText =
-    decision.spendingScale === 0.85
-      ? '-15% Belt-Tightening'
-      : decision.spendingScale === 1.1
-        ? '+10% Bonus Spend'
-        : 'Normal Spending';
-
-  return {
-    ...state,
-    currentMonthOffset,
-    currentYear,
-    equities,
-    bonds,
-    cashReserve,
-    undeployedCash,
-    realPeak,
-    reentryMonthsRemaining,
-    reentrySpreadRemaining,
-    drawdownExitArmed,
-    dipBuyAthSellState,
-    finished,
-    survived,
-    depletionYear,
-    lastDecisionNote: `Year ${currentYear}: ${sourceText} | ${spendText}${decision.rebalance ? ' | Rebalanced' : ''}`,
-    snapshots,
-  };
-}

@@ -66,6 +66,8 @@ export type SimulationGranularity = 'monthly' | 'daily';
 
 export type RebalanceMode = 'annual' | 'threshold' | 'none';
 
+export type AccountType = 'non_reg' | 'tfsa' | 'rrsp';
+
 export interface SimulationParams {
   // Accounts & FX
   nonRegCad: number;
@@ -107,6 +109,7 @@ export interface SimulationParams {
   drawdownExitReentryMonths: number;
   drawdownExitSpreadMonths: number;
   simulationGranularity: SimulationGranularity;
+  withdrawalOrder: AccountType[];
 }
 
 export type FundingSource =
@@ -228,120 +231,10 @@ export interface YearStrategySummary {
   depleted: YearStrategyResult[];
 }
 
-export interface GameDecision {
-  fundingSource: 'auto' | 'portfolio' | 'cash_reserve' | 'refill_cash';
-  spendingScale: 0.85 | 1.0 | 1.1;
-  rebalance: boolean;
-}
-
-export interface GameState {
-  startIdx: number;
-  startYm: string;
-  eraLabel: string;
-  params: SimulationParams;
-  currentMonthOffset: number;
-  currentYear: number;
-  equities: number;
-  bonds: number;
-  cashReserve: number;
-  undeployedCash: number;
-  realPeak: number;
-  reentryMonthsRemaining: number;
-  reentrySpreadRemaining: number;
-  drawdownExitArmed: boolean;
-  dipBuyAthSellState: DipBuyAthSellState;
-  finished: boolean;
-  survived: boolean;
-  depletionYear: number | null;
-  lastDecisionNote: string;
-  snapshots: MonthlySnapshot[];
-}
-
 export interface CrisisPreset {
   id: string;
   ym: string;
   label: string;
   shortLabel: string;
   description: string;
-}
-
-export interface RawEtfEntry {
-  d: string;
-  c: number;
-  adj: number;
-}
-
-export interface RawDividendEntry {
-  d: string;
-  v: number;
-}
-
-export interface RawEtfFile {
-  symbol: string;
-  name: string;
-  currency: string;
-  source: string;
-  downloadedAt: string;
-  startDate: string;
-  endDate: string;
-  count: number;
-  dividendCount: number;
-  data: RawEtfEntry[];
-  dividends: RawDividendEntry[];
-}
-
-export interface MonthlyEtfPoint {
-  ym: string;
-  year: number;
-  month: number;
-  close: number;
-  adjClose: number;
-  priceReturn: number;
-  totalReturn: number;
-  dividendSum: number;
-  monthlyDivYield: number;
-}
-
-export interface EtfAllocationMix {
-  id: string;
-  label: string;
-  sp500Weight: number;
-  xeiWeight: number;
-  vcnWeight: number;
-}
-
-export interface EtfMonthlySnapshot {
-  monthIndex: number;
-  yearNumber: number;
-  ym: string;
-  totalNominal: number;
-  totalReal: number;
-  cashReserveReal: number;
-  equitiesReal: number;
-  bondsReal: number;
-  dividendsReal: number;
-  spendingReal: number;
-  equityDrawdown: number;
-}
-
-export interface EtfBacktestResult {
-  mix: EtfAllocationMix;
-  startYm: string;
-  endYm: string;
-  yearsSimulated: number;
-  survived: boolean;
-  depletionYear: number | null;
-  startingTotalCad: number;
-  endingTotalNominal: number;
-  endingTotalReal: number;
-  minTotalReal: number;
-  maxRealPortfolioDrawdown: number;
-  totalDividendsReal: number;
-  totalDividendsAppliedReal: number;
-  totalSpendingReal: number;
-  dividendCoveragePct: number;
-  avgAnnualDividendYield: number;
-  cagrTotalReturn: number;
-  forcedBearSalesReal: number;
-  snapshots: EtfMonthlySnapshot[];
 }

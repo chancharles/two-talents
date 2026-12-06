@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import nasdaqRaw from '../../../data/nasdaq.json';
 import sp500Raw from '../../../data/sp500.json';
 import { buildDailySeries, buildMonthlySeries, findIndexByYm } from './sp500';
 import {
@@ -6,13 +7,23 @@ import {
   compareStrategies,
   DEFAULT_PARAMS,
   evaluateStrategiesForYear,
+  getAccountTaxRate,
   getAvailableStartYears,
-  initBlindGame,
   runHistoricalGauntlet,
   simulateCohort,
-  stepBlindGameYear,
 } from './simulator';
-import type { DailyPoint, MonthlyPoint, RawSp500File } from './types';
+import type { DailyPoint, MonthlyPoint, RawSp500File, SimulationParams } from './types';
+
+const TEST_PARAMS: SimulationParams = {
+  ...DEFAULT_PARAMS,
+  nonRegCad: 1_000_000,
+  nonRegUsd: 600_000,
+  tfsaCad: 300_000,
+  rrspCad: 300_000,
+  cashReserveCad: 500_000,
+  annualSpendingCad: 80_000,
+  simulationGranularity: 'monthly',
+};
 
 function loadRealDataset(): RawSp500File {
   return sp500Raw as RawSp500File;
@@ -37,11 +48,11 @@ describe('S&P 500 Simulation Engine', () => {
   it('adjusting for reinvested dividends materially improves 40-year ending wealth', () => {
     const idx1966 = findIndexByYm(series, '1966-01');
     const noDiv = simulateCohort(series, idx1966, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       dividendYield: 0,
     });
     const withDiv = simulateCohort(series, idx1966, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       dividendYield: 0.02,
     });
 
@@ -51,12 +62,12 @@ describe('S&P 500 Simulation Engine', () => {
   });
 
   it('runs all complete 40-year rolling cohorts (1928-1986) and compares strategies', () => {
-    const gauntlet = runHistoricalGauntlet(series, DEFAULT_PARAMS);
+    const gauntlet = runHistoricalGauntlet(series, TEST_PARAMS);
     expect(gauntlet.totalCompleteCount).toBe(59); // 1928..1986 inclusive
     expect(gauntlet.partialCohorts.length).toBeGreaterThan(30);
     expect(gauntlet.survivalRate).toBeGreaterThan(0.8);
 
-    const rows = compareStrategies(series, DEFAULT_PARAMS);
+    const rows = compareStrategies(series, TEST_PARAMS);
     expect(rows.length).toBe(7);
     for (const row of rows) {
       expect(row.totalCompleteCount).toBe(59);
@@ -67,50 +78,32 @@ describe('S&P 500 Simulation Engine', () => {
   it('supports spend-first vs dynamic volatility bucket reserve mechanics', () => {
     const idx1929 = findIndexByYm(series, '1929-09');
     const spendFirst = simulateCohort(series, idx1929, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       withdrawalStrategy: 'fixed',
       cashReserveMode: 'spend_first',
     });
     const dynamicBucket = simulateCohort(series, idx1929, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       withdrawalStrategy: 'cash_bucket',
       cashReserveMode: 'dynamic_bucket',
     });
 
     // After 24 months of 1929 crash, spend_first must have drawn down cash reserve substantially
     expect(spendFirst.snapshots[24].cashReserveNominal).toBeLessThan(
-      DEFAULT_PARAMS.cashReserveCad,
+      TEST_PARAMS.cashReserveCad,
     );
     expect(dynamicBucket.snapshots[24].fundingSource).toBe('cash_reserve');
-  });
-
-  it('steps Blind Survival Game cleanly through 40 years and reveals the era', () => {
-    let game = initBlindGame(series, DEFAULT_PARAMS, 'crash_only', 42);
-    expect(game.finished).toBe(false);
-    expect(game.currentYear).toBe(0);
-
-    for (let y = 0; y < 40 && !game.finished; y += 1) {
-      game = stepBlindGameYear(game, series, {
-        fundingSource: 'auto',
-        spendingScale: 1.0,
-        rebalance: true,
-      });
-    }
-
-    expect(game.finished).toBe(true);
-    expect(game.snapshots.length).toBeGreaterThan(10);
-    expect(game.eraLabel).toContain(game.startYm);
   });
 
   it('smoothly deploys drawdown_tranches via DCA + dip acceleration over custom dcaMonths', () => {
     const idx1995 = findIndexByYm(series, '1995-01');
     const win12 = simulateCohort(series, idx1995, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       deploymentStrategy: 'drawdown_tranches',
       dcaMonths: 12,
     });
     const win36 = simulateCohort(series, idx1995, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       deploymentStrategy: 'drawdown_tranches',
       dcaMonths: 36,
     });
@@ -126,16 +119,16 @@ describe('S&P 500 Simulation Engine', () => {
     expect(win36.snapshots[36].undeployedCashNominal).toBeLessThan(1);
 
     const init20 = simulateCohort(series, idx1995, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       deploymentStrategy: 'drawdown_tranches',
       drawdownTranchesInitialPct: 0.2,
     });
     const init70 = simulateCohort(series, idx1995, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       deploymentStrategy: 'drawdown_tranches',
       drawdownTranchesInitialPct: 0.7,
     });
-    const equityTarget = init20.startingInvestableCad * DEFAULT_PARAMS.equityTargetPct;
+    const equityTarget = init20.startingInvestableCad * TEST_PARAMS.equityTargetPct;
     expect(init20.snapshots[0].equitiesNominal).toBeCloseTo(equityTarget * 0.2, 2);
     expect(init20.snapshots[0].undeployedCashNominal).toBeCloseTo(equityTarget * 0.8, 2);
     expect(init70.snapshots[0].equitiesNominal).toBeCloseTo(equityTarget * 0.7, 2);
@@ -169,7 +162,7 @@ describe('S&P 500 Simulation Engine', () => {
     });
 
     const res = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -213,12 +206,12 @@ describe('S&P 500 Simulation Engine', () => {
   it('triggers drawdown_exit on historical S&P 500 crashes and varies with reentry months', () => {
     const idx2020 = findIndexByYm(series, '2020-02');
     const wait3 = simulateCohort(series, idx2020, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       marketTimingStrategy: 'drawdown_exit',
       drawdownExitReentryMonths: 3,
     });
     const wait18 = simulateCohort(series, idx2020, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       marketTimingStrategy: 'drawdown_exit',
       drawdownExitReentryMonths: 18,
     });
@@ -267,7 +260,7 @@ describe('S&P 500 Simulation Engine', () => {
     });
 
     const res = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -332,7 +325,7 @@ describe('S&P 500 Simulation Engine', () => {
     });
 
     const res = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -375,7 +368,7 @@ describe('S&P 500 Simulation Engine', () => {
     ];
 
     const base = {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -404,7 +397,7 @@ describe('S&P 500 Simulation Engine', () => {
     // Full daily gauntlet completes cleanly
     const dailyGauntlet = runHistoricalGauntlet(
       series,
-      { ...DEFAULT_PARAMS, simulationGranularity: 'daily' },
+      { ...TEST_PARAMS, simulationGranularity: 'daily' },
       dailySeries,
     );
     expect(dailyGauntlet.totalCompleteCount).toBe(59);
@@ -416,14 +409,14 @@ describe('S&P 500 Simulation Engine', () => {
     expect(years[0]).toBe(1928);
     expect(years[years.length - 1]).toBe(2025);
 
-    const configs = buildDeploymentCombinationConfigs(DEFAULT_PARAMS);
+    const configs = buildDeploymentCombinationConfigs(TEST_PARAMS);
     expect(configs.length).toBe(11);
     for (const cfg of configs) {
-      expect(cfg.params.simulationGranularity).toBe(DEFAULT_PARAMS.simulationGranularity);
+      expect(cfg.params.simulationGranularity).toBe(TEST_PARAMS.simulationGranularity);
     }
 
     // Complete cohort (1966)
-    const summary1966 = evaluateStrategiesForYear(series, 1966, DEFAULT_PARAMS);
+    const summary1966 = evaluateStrategiesForYear(series, 1966, TEST_PARAMS);
     expect(summary1966.year).toBe(1966);
     expect(summary1966.isPartial).toBe(false);
     expect(summary1966.totalCount).toBe(11);
@@ -440,14 +433,14 @@ describe('S&P 500 Simulation Engine', () => {
     }
 
     // Partial cohort (2020 with 25-yr horizon)
-    const summary2020 = evaluateStrategiesForYear(series, 2020, DEFAULT_PARAMS);
+    const summary2020 = evaluateStrategiesForYear(series, 2020, TEST_PARAMS);
     expect(summary2020.year).toBe(2020);
     expect(summary2020.isPartial).toBe(true);
-    expect(summary2020.yearsSimulated).toBeLessThan(DEFAULT_PARAMS.horizonYears);
+    expect(summary2020.yearsSimulated).toBeLessThan(TEST_PARAMS.horizonYears);
 
     // Extreme spending where all 9 strategies deplete
     const summaryDepleted = evaluateStrategiesForYear(series, 1966, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       annualSpendingCad: 500_000,
     });
     expect(summaryDepleted.survivedCount).toBe(0);
@@ -465,7 +458,7 @@ describe('S&P 500 Simulation Engine', () => {
     const summaryDaily = evaluateStrategiesForYear(
       series,
       1966,
-      { ...DEFAULT_PARAMS, simulationGranularity: 'daily' },
+      { ...TEST_PARAMS, simulationGranularity: 'daily' },
       dailySeries,
     );
     expect(summaryDaily.totalCount).toBe(11);
@@ -485,7 +478,7 @@ describe('S&P 500 Simulation Engine', () => {
     }));
 
     const baseGlideParams = {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 2,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -556,7 +549,7 @@ describe('S&P 500 Simulation Engine', () => {
     });
 
     const res = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -615,7 +608,7 @@ describe('S&P 500 Simulation Engine', () => {
     });
 
     const holdRes = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -642,7 +635,7 @@ describe('S&P 500 Simulation Engine', () => {
     );
 
     const exitRes = simulateCohort(synthetic, 0, {
-      ...DEFAULT_PARAMS,
+      ...TEST_PARAMS,
       horizonYears: 1,
       annualSpendingCad: 0,
       cashReserveCad: 0,
@@ -675,5 +668,73 @@ describe('S&P 500 Simulation Engine', () => {
       exitRes.startingInvestableCad * 0.25,
       2,
     );
+  });
+
+  it('applies account-specific tax rates and respects withdrawalOrder', () => {
+    expect(getAccountTaxRate('tfsa', 0.1)).toBe(0);
+    expect(getAccountTaxRate('non_reg', 0.1)).toBeCloseTo(0.1, 6);
+    expect(getAccountTaxRate('rrsp', 0.1)).toBeCloseTo(0.2, 6);
+    expect(getAccountTaxRate('rrsp', 0.3)).toBeCloseTo(0.45, 6);
+
+    const synthetic: MonthlyPoint[] = Array.from({ length: 13 }, (_, i) => ({
+      ym: `2000-${String(i + 1).padStart(2, '0')}`,
+      year: 2000,
+      month: i + 1,
+      close: 100,
+      priceReturn: 0,
+      ath: 100,
+      marketDrawdown: 0,
+    }));
+
+    const base: SimulationParams = {
+      ...TEST_PARAMS,
+      nonRegCad: 0,
+      nonRegUsd: 0,
+      tfsaCad: 100_000,
+      rrspCad: 100_000,
+      cashReserveCad: 0,
+      annualSpendingCad: 60_000,
+      inflationRate: 0,
+      horizonYears: 1,
+      taxDrag: 0.15,
+      cppOasAnnualCad: 0,
+      dividendYield: 0,
+      bondYield: 0,
+      cashYield: 0,
+      mer: 0,
+      rebalanceMode: 'none',
+      deploymentStrategy: 'lump_sum',
+      withdrawalStrategy: 'fixed',
+      marketTimingStrategy: 'buy_and_hold',
+      simulationGranularity: 'monthly',
+    };
+
+    const tfsaFirst = simulateCohort(synthetic, 0, {
+      ...base,
+      withdrawalOrder: ['tfsa', 'non_reg', 'rrsp'],
+    });
+    const rrspFirst = simulateCohort(synthetic, 0, {
+      ...base,
+      withdrawalOrder: ['rrsp', 'non_reg', 'tfsa'],
+    });
+
+    // TFSA first pays 0% tax on $60k -> $140k remaining; RRSP first pays 30% tax -> $60k / 0.7 = $85,714.29 gross -> ~$114,285.71 remaining
+    expect(tfsaFirst.endingTotalNominal).toBeCloseTo(140_000, 1);
+    expect(rrspFirst.endingTotalNominal).toBeCloseTo(200_000 - 60_000 / 0.7, 1);
+    expect(tfsaFirst.endingTotalNominal).toBeGreaterThan(rrspFirst.endingTotalNominal);
+  });
+
+  it('loads and resamples NASDAQ (^IXIC) dataset cleanly from 1971-02 to 2026', () => {
+    const nasdaqFile = nasdaqRaw as RawSp500File;
+    const ndxMonthly = buildMonthlySeries(nasdaqFile);
+    const ndxDaily = buildDailySeries(nasdaqFile);
+
+    expect(ndxMonthly.length).toBeGreaterThan(650);
+    expect(ndxMonthly[0].ym).toBe('1971-02');
+    expect(ndxDaily.length).toBeGreaterThan(13_000);
+    expect(ndxDaily[0].date).toBe('1971-02-05');
+
+    const gauntlet = runHistoricalGauntlet(ndxMonthly, TEST_PARAMS, ndxDaily);
+    expect(gauntlet.totalCompleteCount).toBeGreaterThanOrEqual(14);
   });
 });

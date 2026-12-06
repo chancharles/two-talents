@@ -26,6 +26,8 @@ import { formatCad, formatPct } from '../utils/format';
 interface GauntletViewProps {
   summary: GauntletSummary;
   strategyRows: StrategyComparisonRow[];
+  nasdaqSummary?: GauntletSummary | null;
+  nasdaqStrategyRows?: StrategyComparisonRow[];
   realMode: boolean;
   horizonYears: number;
   selectedStartYm: string;
@@ -48,6 +50,8 @@ const CRASH_YEAR_LABELS: Record<number, { short: string; full: string }> = {
 export function GauntletView({
   summary,
   strategyRows,
+  nasdaqSummary,
+  nasdaqStrategyRows = [],
   realMode,
   horizonYears,
   selectedStartYm,
@@ -67,16 +71,65 @@ export function GauntletView({
     ? summary.worstEndingReal
     : summary.worstEndingNominal;
 
+  const hasNasdaqComplete =
+    Boolean(nasdaqSummary && nasdaqSummary.totalCompleteCount > 0);
+  const nasdaqMedianEnding = nasdaqSummary
+    ? realMode
+      ? nasdaqSummary.medianEndingReal
+      : nasdaqSummary.medianEndingNominal
+    : 0;
+  const nasdaqP10Ending = nasdaqSummary
+    ? realMode
+      ? nasdaqSummary.p10EndingReal
+      : nasdaqSummary.p10EndingNominal
+    : 0;
+  const nasdaqWorstEnding = nasdaqSummary
+    ? realMode
+      ? nasdaqSummary.worstEndingReal
+      : nasdaqSummary.worstEndingNominal
+    : 0;
+
+  const nasdaqByYear = useMemo(() => {
+    const map = new Map<number, CohortResult>();
+    if (!nasdaqSummary) return map;
+    for (const c of nasdaqSummary.completeCohorts) {
+      map.set(c.startYear, c);
+    }
+    for (const c of nasdaqSummary.partialCohorts) {
+      map.set(c.startYear, c);
+    }
+    return map;
+  }, [nasdaqSummary]);
+
+  const nasdaqStrategyById = useMemo(() => {
+    const map = new Map<string, StrategyComparisonRow>();
+    for (const r of nasdaqStrategyRows) {
+      map.set(r.id, r);
+    }
+    return map;
+  }, [nasdaqStrategyRows]);
+
   const scatterData = useMemo(() => {
-    return summary.completeCohorts.map((c) => ({
-      startYear: c.startYear,
-      startYm: c.startYm,
-      earlyDrawdownPct: Number((Math.abs(c.maxSp500DrawdownY1to10) * 100).toFixed(1)),
-      endingWealthM: Number((endingValue(c) / 1_000_000).toFixed(2)),
-      survived: c.survived,
-      depletionYear: c.depletionYear,
-    }));
-  }, [summary.completeCohorts, realMode]);
+    return summary.completeCohorts.map((c) => {
+      const ndx = nasdaqByYear.get(c.startYear);
+      return {
+        startYear: c.startYear,
+        startYm: c.startYm,
+        earlyDrawdownPct: Number((Math.abs(c.maxSp500DrawdownY1to10) * 100).toFixed(1)),
+        endingWealthM: Number((endingValue(c) / 1_000_000).toFixed(2)),
+        survived: c.survived,
+        depletionYear: c.depletionYear,
+        nasdaqEarlyDrawdownPct: ndx
+          ? Number((Math.abs(ndx.maxSp500DrawdownY1to10) * 100).toFixed(1))
+          : null,
+        nasdaqEndingText: ndx
+          ? ndx.survived
+            ? formatCad(endingValue(ndx), true)
+            : `Depleted Yr ${ndx.depletionYear}`
+          : null,
+      };
+    });
+  }, [summary.completeCohorts, nasdaqByYear, realMode]);
 
   const survivedPoints = scatterData.filter((d) => d.survived);
   const failedPoints = scatterData.filter((d) => !d.survived);
@@ -155,6 +208,11 @@ export function GauntletView({
           label={`${horizonYears}-Yr Survival Rate`}
           value={formatPct(summary.survivalRate, 1)}
           subtext={`${summary.survivalCount} of ${summary.totalCompleteCount} complete eras (1928–${1928 + summary.totalCompleteCount - 1})`}
+          nasdaqSubtext={
+            hasNasdaqComplete && nasdaqSummary
+              ? `NASDAQ: ${formatPct(nasdaqSummary.survivalRate, 1)} (${nasdaqSummary.survivalCount}/${nasdaqSummary.totalCompleteCount}, 1972–${1972 + nasdaqSummary.totalCompleteCount - 1})`
+              : 'NASDAQ: N/A (insufficient history)'
+          }
           accent={summary.survivalRate >= 0.9 ? 'emerald' : summary.survivalRate >= 0.75 ? 'amber' : 'rose'}
         />
         <KpiCard
@@ -162,6 +220,11 @@ export function GauntletView({
           label={`Median Ending Wealth (${realMode ? 'Real' : 'Nominal'})`}
           value={formatCad(medianEnding, true)}
           subtext={`After ${horizonYears} yrs of inflation-adjusted spending`}
+          nasdaqSubtext={
+            hasNasdaqComplete
+              ? `NASDAQ: ${formatCad(nasdaqMedianEnding, true)}`
+              : 'NASDAQ: N/A'
+          }
           accent="sky"
         />
         <KpiCard
@@ -169,6 +232,11 @@ export function GauntletView({
           label={`10th-Percentile Outcome`}
           value={formatCad(p10Ending, true)}
           subtext="Bottom decile of historical start years"
+          nasdaqSubtext={
+            hasNasdaqComplete
+              ? `NASDAQ: ${formatCad(nasdaqP10Ending, true)}`
+              : 'NASDAQ: N/A'
+          }
           accent="amber"
         />
         <KpiCard
@@ -183,6 +251,13 @@ export function GauntletView({
             summary.worstDepletionYear !== null
               ? `Earliest depletion across all ${summary.totalCompleteCount} eras`
               : 'All historical eras survived!'
+          }
+          nasdaqSubtext={
+            hasNasdaqComplete && nasdaqSummary
+              ? nasdaqSummary.worstDepletionYear !== null
+                ? `NASDAQ: Depleted Yr ${nasdaqSummary.worstDepletionYear}`
+                : `NASDAQ: ${formatCad(nasdaqWorstEnding, true)}`
+              : 'NASDAQ: N/A'
           }
           accent={summary.worstDepletionYear !== null ? 'rose' : 'emerald'}
         />
@@ -272,10 +347,19 @@ export function GauntletView({
                     : crash
                       ? 'ring-1 ring-violet-400/80'
                       : '';
+            const ndxCohort = nasdaqByYear.get(c.startYear);
+            const ndxOutcome = ndxCohort
+              ? ndxCohort.survived
+                ? formatCad(endingValue(ndxCohort), true)
+                : `Yr ${ndxCohort.depletionYear}`
+              : null;
             const tooltipTags = [
               isBest ? 'Highest Return' : null,
               isWorst ? 'Lowest Return' : null,
               crash ? crash.full : null,
+              ndxCohort
+                ? `NASDAQ: ${ndxCohort.survived ? formatCad(endingValue(ndxCohort), true) : `Depleted Yr ${ndxCohort.depletionYear}`}`
+                : null,
             ].filter(Boolean);
             const outcomeText = c.survived
               ? `Survived (${formatCad(endingValue(c), true)})`
@@ -293,6 +377,11 @@ export function GauntletView({
                 <div className="text-[10px] opacity-85 truncate">
                   {c.survived ? formatCad(endingValue(c), true) : `Yr ${c.depletionYear}`}
                 </div>
+                {ndxOutcome && (
+                  <div className="text-[9px] text-purple-300/90 truncate">
+                    NDX: {ndxOutcome}
+                  </div>
+                )}
                 {isBest && (
                   <div className="text-[9px] font-bold text-yellow-300 leading-tight mt-0.5">
                     ★ Best
@@ -321,6 +410,12 @@ export function GauntletView({
             <div className="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-12 gap-1.5">
               {summary.partialCohorts.map((c) => {
                 const crash = CRASH_YEAR_LABELS[c.startYear];
+                const ndxCohort = nasdaqByYear.get(c.startYear);
+                const ndxOutcome = ndxCohort
+                  ? ndxCohort.survived
+                    ? formatCad(endingValue(ndxCohort), true)
+                    : `Yr ${ndxCohort.depletionYear}`
+                  : null;
                 return (
                   <button
                     key={c.startYm}
@@ -331,10 +426,15 @@ export function GauntletView({
                         ? 'bg-violet-500/15 border-violet-400/60 text-violet-100 hover:bg-violet-500/25 ring-1 ring-violet-400/80'
                         : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700'
                     } ${selectedStartYm === c.startYm ? 'ring-2 ring-sky-400' : ''}`}
-                    title={`${c.startYm} (${c.yearsSimulated} yrs elapsed): ${formatCad(endingValue(c), true)}${crash ? ` · ${crash.full}` : ''}`}
+                    title={`${c.startYm} (${c.yearsSimulated} yrs elapsed): ${formatCad(endingValue(c), true)}${ndxOutcome ? ` · NASDAQ: ${ndxOutcome}` : ''}${crash ? ` · ${crash.full}` : ''}`}
                   >
                     <div className="font-semibold">{c.startYear}</div>
                     <div className="text-[9px] text-slate-400">{c.yearsSimulated}y</div>
+                    {ndxOutcome && (
+                      <div className="text-[9px] text-purple-300/90 truncate">
+                        NDX: {ndxOutcome}
+                      </div>
+                    )}
                     {crash && (
                       <div className="text-[9px] font-semibold text-violet-300 leading-tight truncate">
                         {crash.short}
@@ -382,50 +482,82 @@ export function GauntletView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {strategyRows.map((row) => (
-                <tr key={row.id} className="hover:bg-slate-800/40">
-                  <td className="py-3 pr-3">
-                    <div className="font-semibold text-slate-100">{row.label}</div>
-                    <div className="text-[11px] text-slate-400">{row.description}</div>
-                  </td>
-                  <td className="py-3 px-3 text-right font-semibold">
-                    <span
-                      className={
-                        row.survivalRate >= 0.9
-                          ? 'text-emerald-400'
-                          : row.survivalRate >= 0.75
-                            ? 'text-amber-400'
-                            : 'text-rose-400'
-                      }
-                    >
-                      {formatPct(row.survivalRate, 1)}
-                    </span>
-                    <div className="text-[10px] text-slate-500">
-                      {row.survivalCount}/{row.totalCompleteCount}
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-right font-medium text-slate-200">
-                    {formatCad(row.medianEndingReal, true)}
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-300">
-                    {formatCad(row.p10EndingReal, true)}
-                  </td>
-                  <td className="py-3 px-3 text-right">
-                    {row.worstDepletionYear !== null ? (
-                      <span className="text-rose-400 font-medium">
-                        Depleted Yr {row.worstDepletionYear}
+              {strategyRows.map((row) => {
+                const ndxRow = nasdaqStrategyById.get(row.id);
+                const showNdx = Boolean(ndxRow && ndxRow.totalCompleteCount > 0);
+                return (
+                  <tr key={row.id} className="hover:bg-slate-800/40">
+                    <td className="py-3 pr-3">
+                      <div className="font-semibold text-slate-100">{row.label}</div>
+                      <div className="text-[11px] text-slate-400">{row.description}</div>
+                    </td>
+                    <td className="py-3 px-3 text-right font-semibold">
+                      <span
+                        className={
+                          row.survivalRate >= 0.9
+                            ? 'text-emerald-400'
+                            : row.survivalRate >= 0.75
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                        }
+                      >
+                        {formatPct(row.survivalRate, 1)}
                       </span>
-                    ) : (
-                      <span className="text-emerald-400 font-medium">
-                        {formatCad(row.worstEndingReal, true)}
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 pl-3 text-right text-amber-300">
-                    {formatPct(row.medianMaxDrawdown, 1)}
-                  </td>
-                </tr>
-              ))}
+                      <div className="text-[10px] text-slate-500">
+                        {row.survivalCount}/{row.totalCompleteCount}
+                      </div>
+                      {showNdx && ndxRow && (
+                        <div className="text-[10px] text-purple-300/90 mt-0.5 font-normal">
+                          NDX: {formatPct(ndxRow.survivalRate, 1)} ({ndxRow.survivalCount}/{ndxRow.totalCompleteCount})
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right font-medium text-slate-200">
+                      <div>{formatCad(row.medianEndingReal, true)}</div>
+                      {showNdx && ndxRow && (
+                        <div className="text-[10px] text-purple-300/90 mt-0.5 font-normal">
+                          NDX: {formatCad(ndxRow.medianEndingReal, true)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right text-slate-300">
+                      <div>{formatCad(row.p10EndingReal, true)}</div>
+                      {showNdx && ndxRow && (
+                        <div className="text-[10px] text-purple-300/90 mt-0.5">
+                          NDX: {formatCad(ndxRow.p10EndingReal, true)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {row.worstDepletionYear !== null ? (
+                        <span className="text-rose-400 font-medium">
+                          Depleted Yr {row.worstDepletionYear}
+                        </span>
+                      ) : (
+                        <span className="text-emerald-400 font-medium">
+                          {formatCad(row.worstEndingReal, true)}
+                        </span>
+                      )}
+                      {showNdx && ndxRow && (
+                        <div className="text-[10px] text-purple-300/90 mt-0.5">
+                          NDX:{' '}
+                          {ndxRow.worstDepletionYear !== null
+                            ? `Depleted Yr ${ndxRow.worstDepletionYear}`
+                            : formatCad(ndxRow.worstEndingReal, true)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 pl-3 text-right text-amber-300">
+                      <div>{formatPct(row.medianMaxDrawdown, 1)}</div>
+                      {showNdx && ndxRow && (
+                        <div className="text-[10px] text-purple-300/90 mt-0.5">
+                          NDX: {formatPct(ndxRow.medianMaxDrawdown, 1)}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -489,9 +621,19 @@ export function GauntletView({
                   name,
                 ]}
                 labelFormatter={(_label, payload) => {
-                  const pt = payload?.[0]?.payload as { startYm?: string; survived?: boolean; depletionYear?: number | null } | undefined;
+                  const pt = payload?.[0]?.payload as {
+                    startYm?: string;
+                    survived?: boolean;
+                    depletionYear?: number | null;
+                    nasdaqEarlyDrawdownPct?: number | null;
+                    nasdaqEndingText?: string | null;
+                  } | undefined;
                   if (!pt) return '';
-                  return `${pt.startYm} (${pt.survived ? 'Survived' : `Depleted Yr ${pt.depletionYear}`})`;
+                  const spLabel = `${pt.startYm} (${pt.survived ? 'Survived' : `Depleted Yr ${pt.depletionYear}`})`;
+                  if (pt.nasdaqEndingText) {
+                    return `${spLabel} · NASDAQ: ${pt.nasdaqEndingText} (Y1–10 DD: ${pt.nasdaqEarlyDrawdownPct}%)`;
+                  }
+                  return spLabel;
                 }}
               />
               <Scatter name="Survived" data={survivedPoints} fill="#10b981" />
@@ -509,10 +651,11 @@ interface KpiCardProps {
   label: string;
   value: string;
   subtext: string;
+  nasdaqSubtext?: string;
   accent: 'emerald' | 'sky' | 'amber' | 'rose';
 }
 
-function KpiCard({ icon, label, value, subtext, accent }: KpiCardProps) {
+function KpiCard({ icon, label, value, subtext, nasdaqSubtext, accent }: KpiCardProps) {
   const accentRing = {
     emerald: 'border-emerald-500/30',
     sky: 'border-sky-500/30',
@@ -532,6 +675,11 @@ function KpiCard({ icon, label, value, subtext, accent }: KpiCardProps) {
         {value}
       </div>
       <div className="text-[11px] text-slate-400">{subtext}</div>
+      {nasdaqSubtext && (
+        <div className="text-[11px] text-purple-300/90 pt-0.5 border-t border-slate-800/70">
+          {nasdaqSubtext}
+        </div>
+      )}
     </div>
   );
 }

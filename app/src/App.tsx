@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, BookOpen, Gamepad2, History, Layers, Loader2, Trophy } from 'lucide-react';
-import { BlindGameView } from './components/BlindGameView';
-import { EtfAllocationView } from './components/EtfAllocationView';
+import { BarChart3, BookOpen, History, Loader2, Trophy } from 'lucide-react';
 import { GauntletView } from './components/GauntletView';
 import { ReplayView } from './components/ReplayView';
 import { Sidebar } from './components/Sidebar';
 import { StrategyGuideModal } from './components/StrategyGuideModal';
 import { StrategyOptimizerModal } from './components/StrategyOptimizerModal';
-import { buildMonthlyEtfSeries } from './engine/etfSimulator';
 import {
   compareStrategies,
   DEFAULT_PARAMS,
@@ -16,25 +13,25 @@ import {
 import { buildDailySeries, buildMonthlySeries } from './engine/sp500';
 import type {
   DailyPoint,
-  MonthlyEtfPoint,
   MonthlyPoint,
-  RawEtfFile,
   RawSp500File,
   SimulationParams,
 } from './engine/types';
+import { clearSavedParams, loadSavedParams, saveParams } from './utils/storage';
 import { useDebouncedValue } from './utils/useDebouncedValue';
 
-type ActiveTab = 'gauntlet' | 'replay' | 'game' | 'etf';
+type ActiveTab = 'gauntlet' | 'replay';
 
 export function App() {
   const [series, setSeries] = useState<MonthlyPoint[] | null>(null);
   const [dailySeries, setDailySeries] = useState<DailyPoint[] | null>(null);
-  const [xeiSeries, setXeiSeries] = useState<MonthlyEtfPoint[] | null>(null);
-  const [vcnSeries, setVcnSeries] = useState<MonthlyEtfPoint[] | null>(null);
+  const [nasdaqSeries, setNasdaqSeries] = useState<MonthlyPoint[] | null>(null);
+  const [nasdaqDailySeries, setNasdaqDailySeries] = useState<DailyPoint[] | null>(null);
   const [meta, setMeta] = useState<{ startDate: string; endDate: string; count: number } | null>(null);
+  const [nasdaqMeta, setNasdaqMeta] = useState<{ startDate: string; endDate: string; count: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [params, setParams] = useState<SimulationParams>(DEFAULT_PARAMS);
+  const [params, setParams] = useState<SimulationParams>(() => loadSavedParams(DEFAULT_PARAMS));
   const debouncedParams = useDebouncedValue(params, 200);
   const isUpdating = debouncedParams !== params;
   const [realMode, setRealMode] = useState(true);
@@ -44,31 +41,36 @@ export function App() {
   const [showOptimizer, setShowOptimizer] = useState(false);
 
   useEffect(() => {
+    saveParams(params, DEFAULT_PARAMS);
+  }, [params]);
+
+  useEffect(() => {
     let cancelled = false;
     Promise.all([
       fetch('/data/sp500.json').then((res) => {
         if (!res.ok) throw new Error(`Failed to load /data/sp500.json (HTTP ${res.status})`);
         return res.json() as Promise<RawSp500File>;
       }),
-      fetch('/data/xei.json').then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /data/xei.json (HTTP ${res.status})`);
-        return res.json() as Promise<RawEtfFile>;
-      }),
-      fetch('/data/vcn.json').then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /data/vcn.json (HTTP ${res.status})`);
-        return res.json() as Promise<RawEtfFile>;
+      fetch('/data/nasdaq.json').then((res) => {
+        if (!res.ok) throw new Error(`Failed to load /data/nasdaq.json (HTTP ${res.status})`);
+        return res.json() as Promise<RawSp500File>;
       }),
     ])
-      .then(([spRaw, xeiRaw, vcnRaw]) => {
+      .then(([spRaw, nasdaqRaw]) => {
         if (cancelled) return;
         setSeries(buildMonthlySeries(spRaw));
         setDailySeries(buildDailySeries(spRaw));
-        setXeiSeries(buildMonthlyEtfSeries(xeiRaw));
-        setVcnSeries(buildMonthlyEtfSeries(vcnRaw));
+        setNasdaqSeries(buildMonthlySeries(nasdaqRaw));
+        setNasdaqDailySeries(buildDailySeries(nasdaqRaw));
         setMeta({
           startDate: spRaw.startDate,
           endDate: spRaw.endDate,
           count: spRaw.count,
+        });
+        setNasdaqMeta({
+          startDate: nasdaqRaw.startDate,
+          endDate: nasdaqRaw.endDate,
+          count: nasdaqRaw.count,
         });
       })
       .catch((err: unknown) => {
@@ -91,22 +93,32 @@ export function App() {
     return compareStrategies(series, debouncedParams, dailySeries ?? undefined);
   }, [series, activeTab, debouncedParams, dailySeries]);
 
+  const nasdaqGauntletSummary = useMemo(() => {
+    if (!nasdaqSeries || activeTab !== 'gauntlet') return null;
+    return runHistoricalGauntlet(nasdaqSeries, debouncedParams, nasdaqDailySeries ?? undefined);
+  }, [nasdaqSeries, activeTab, debouncedParams, nasdaqDailySeries]);
+
+  const nasdaqStrategyRows = useMemo(() => {
+    if (!nasdaqSeries || activeTab !== 'gauntlet') return [];
+    return compareStrategies(nasdaqSeries, debouncedParams, nasdaqDailySeries ?? undefined);
+  }, [nasdaqSeries, activeTab, debouncedParams, nasdaqDailySeries]);
+
   if (error) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md bg-rose-950/40 border border-rose-500/40 rounded-2xl p-6 text-sm text-rose-200 space-y-2">
-          <h1 className="text-lg font-bold">Could not load S&amp;P 500 dataset</h1>
+          <h1 className="text-lg font-bold">Could not load market datasets</h1>
           <p>{error}</p>
         </div>
       </div>
     );
   }
 
-  if (!series || !xeiSeries || !vcnSeries) {
+  if (!series || !nasdaqSeries) {
     return (
       <div className="min-h-screen flex items-center justify-center gap-3 text-slate-300">
         <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-        <span className="text-sm">Loading S&amp;P 500 historical dataset (1927–2026)...</span>
+        <span className="text-sm">Loading S&amp;P 500 &amp; NASDAQ historical datasets...</span>
       </div>
     );
   }
@@ -122,7 +134,8 @@ export function App() {
             </h1>
             <p className="text-xs text-slate-400">
               Backtested on Yahoo Finance ^GSPC ({meta?.startDate} → {meta?.endDate},{' '}
-              {meta?.count.toLocaleString()} trading days)
+              {meta?.count.toLocaleString()} days) &amp; ^IXIC ({nasdaqMeta?.startDate} →{' '}
+              {nasdaqMeta?.endDate}, {nasdaqMeta?.count.toLocaleString()} days)
             </p>
           </div>
 
@@ -185,18 +198,6 @@ export function App() {
                 icon={<History className="w-3.5 h-3.5" />}
                 label="Era Replay"
               />
-              <TabButton
-                active={activeTab === 'game'}
-                onClick={() => setActiveTab('game')}
-                icon={<Gamepad2 className="w-3.5 h-3.5" />}
-                label="Blind Survival Game"
-              />
-              <TabButton
-                active={activeTab === 'etf'}
-                onClick={() => setActiveTab('etf')}
-                icon={<Layers className="w-3.5 h-3.5" />}
-                label="XEI vs VCN Lab"
-              />
             </nav>
           </div>
         </div>
@@ -207,7 +208,10 @@ export function App() {
         <Sidebar
           params={params}
           onChange={setParams}
-          onOpenStrategyGuide={() => setShowStrategyGuide(true)}
+          onReset={() => {
+            clearSavedParams();
+            setParams(DEFAULT_PARAMS);
+          }}
         />
 
         <div className="flex-1 min-w-0 relative">
@@ -222,6 +226,8 @@ export function App() {
               <GauntletView
                 summary={gauntletSummary}
                 strategyRows={strategyRows}
+                nasdaqSummary={nasdaqGauntletSummary}
+                nasdaqStrategyRows={nasdaqStrategyRows}
                 realMode={realMode}
                 horizonYears={debouncedParams.horizonYears}
                 selectedStartYm={selectedStartYm}
@@ -236,27 +242,12 @@ export function App() {
               <ReplayView
                 series={series}
                 dailySeries={dailySeries ?? undefined}
+                nasdaqSeries={nasdaqSeries}
+                nasdaqDailySeries={nasdaqDailySeries ?? undefined}
                 params={debouncedParams}
                 realMode={realMode}
                 selectedStartYm={selectedStartYm}
                 onSelectStartYm={setSelectedStartYm}
-              />
-            )}
-            {activeTab === 'game' && (
-              <BlindGameView
-                series={series}
-                dailySeries={dailySeries ?? undefined}
-                params={debouncedParams}
-                realMode={realMode}
-              />
-            )}
-            {activeTab === 'etf' && (
-              <EtfAllocationView
-                sp500Series={series}
-                xeiSeries={xeiSeries}
-                vcnSeries={vcnSeries}
-                params={debouncedParams}
-                realMode={realMode}
               />
             )}
           </div>

@@ -19,6 +19,8 @@ import { formatCad, formatPct } from '../utils/format';
 interface ReplayViewProps {
   series: MonthlyPoint[];
   dailySeries?: DailyPoint[];
+  nasdaqSeries?: MonthlyPoint[];
+  nasdaqDailySeries?: DailyPoint[];
   params: SimulationParams;
   realMode: boolean;
   selectedStartYm: string;
@@ -28,6 +30,8 @@ interface ReplayViewProps {
 export function ReplayView({
   series,
   dailySeries,
+  nasdaqSeries,
+  nasdaqDailySeries,
   params,
   realMode,
   selectedStartYm,
@@ -43,6 +47,22 @@ export function ReplayView({
     [series, startIdx, params, dailySeries],
   );
 
+  const nasdaqCohort = useMemo(() => {
+    if (!nasdaqSeries || nasdaqSeries.length === 0) return null;
+    if (selectedStartYm < nasdaqSeries[0].ym) return null;
+    const ndxIdx = findIndexByYm(nasdaqSeries, selectedStartYm);
+    return simulateCohort(nasdaqSeries, ndxIdx, params, nasdaqDailySeries);
+  }, [nasdaqSeries, nasdaqDailySeries, selectedStartYm, params]);
+
+  const nasdaqByYm = useMemo(() => {
+    const map = new Map<string, MonthlyPoint>();
+    if (!nasdaqSeries) return map;
+    for (const pt of nasdaqSeries) {
+      map.set(pt.ym, pt);
+    }
+    return map;
+  }, [nasdaqSeries]);
+
   // Sample quarterly or every 3 months for crisp chart rendering (keep month 0 & final month)
   const chartData = useMemo(() => {
     const out: Array<{
@@ -55,14 +75,30 @@ export function ReplayView({
       total: number;
       sp500Close: number;
       sp500DrawdownPct: number;
+      nasdaqClose: number | null;
+      nasdaqDrawdownPct: number | null;
       annualWithdrawal: number;
     }> = [];
 
+    let localPeakNasdaq = 0;
+
     for (let i = 0; i < cohort.snapshots.length; i += 1) {
+      const s = cohort.snapshots[i];
+      const ndxPt = nasdaqByYm.get(s.ym);
+      let ndxDdPct: number | null = null;
+      if (ndxPt) {
+        if (ndxPt.close > localPeakNasdaq) {
+          localPeakNasdaq = ndxPt.close;
+        }
+        ndxDdPct =
+          localPeakNasdaq > 0
+            ? Number(((ndxPt.close / localPeakNasdaq - 1) * 100).toFixed(1))
+            : 0;
+      }
+
       if (i !== 0 && i !== cohort.snapshots.length - 1 && i % 3 !== 0) {
         continue;
       }
-      const s = cohort.snapshots[i];
       out.push({
         ym: s.ym,
         yearLabel: `Yr ${(s.monthIndex / 12).toFixed(0)}`,
@@ -75,13 +111,15 @@ export function ReplayView({
         total: Math.round(realMode ? s.totalReal : s.totalNominal),
         sp500Close: s.sp500Close,
         sp500DrawdownPct: Number((s.sp500Drawdown * 100).toFixed(1)),
+        nasdaqClose: ndxPt ? ndxPt.close : null,
+        nasdaqDrawdownPct: ndxDdPct,
         annualWithdrawal: Math.round(
           (realMode ? s.withdrawalReal : s.withdrawalNominal) * 12,
         ),
       });
     }
     return out;
-  }, [cohort, realMode]);
+  }, [cohort, nasdaqByYm, realMode]);
 
   const validStartYms = useMemo(
     () => series.filter((p) => p.year >= 1928 && p.month === 1).map((p) => p.ym),
@@ -92,17 +130,29 @@ export function ReplayView({
 
   const formatTooltipLabel = (
     label: string | number,
-    payload?: ReadonlyArray<{ payload?: { sp500Close?: number } }>,
+    payload?: ReadonlyArray<{ payload?: { sp500Close?: number; nasdaqClose?: number | null } }>,
   ) => {
-    const close = payload?.[0]?.payload?.sp500Close;
+    const pt = payload?.[0]?.payload;
+    const close = pt?.sp500Close;
+    const ndxClose = pt?.nasdaqClose;
+    const parts: string[] = [String(label)];
     if (typeof close === 'number' && Number.isFinite(close)) {
-      const formattedClose = close.toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
-      return `${label} · S&P 500: ${formattedClose}`;
+      parts.push(
+        `S&P 500: ${close.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`,
+      );
     }
-    return String(label);
+    if (typeof ndxClose === 'number' && Number.isFinite(ndxClose)) {
+      parts.push(
+        `NASDAQ: ${ndxClose.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`,
+      );
+    }
+    return parts.join(' · ');
   };
 
   return (
@@ -190,6 +240,13 @@ export function ReplayView({
               ? `Survived (${cohort.yearsSimulated}y)`
               : `Depleted Yr ${cohort.depletionYear}`
           }
+          nasdaqValue={
+            nasdaqCohort
+              ? nasdaqCohort.survived
+                ? `Survived (${nasdaqCohort.yearsSimulated}y)`
+                : `Depleted Yr ${nasdaqCohort.depletionYear}`
+              : undefined
+          }
           tone={cohort.survived ? 'emerald' : 'rose'}
         />
         <StatPill
@@ -198,21 +255,44 @@ export function ReplayView({
             realMode ? cohort.endingTotalReal : cohort.endingTotalNominal,
             true,
           )}
+          nasdaqValue={
+            nasdaqCohort
+              ? formatCad(
+                  realMode
+                    ? nasdaqCohort.endingTotalReal
+                    : nasdaqCohort.endingTotalNominal,
+                  true,
+                )
+              : undefined
+          }
           tone="sky"
         />
         <StatPill
           label="Min Real Wealth"
           value={formatCad(cohort.minTotalReal, true)}
+          nasdaqValue={
+            nasdaqCohort ? formatCad(nasdaqCohort.minTotalReal, true) : undefined
+          }
           tone={cohort.minTotalReal < cohort.startingTotalCad * 0.4 ? 'amber' : 'slate'}
         />
         <StatPill
           label="Max Real Portfolio DD"
           value={formatPct(cohort.maxRealPortfolioDrawdown, 1)}
+          nasdaqValue={
+            nasdaqCohort
+              ? formatPct(nasdaqCohort.maxRealPortfolioDrawdown, 1)
+              : undefined
+          }
           tone="amber"
         />
         <StatPill
           label="Longest Underwater"
           value={`${(cohort.longestUnderwaterMonths / 12).toFixed(1)} yrs`}
+          nasdaqValue={
+            nasdaqCohort
+              ? `${(nasdaqCohort.longestUnderwaterMonths / 12).toFixed(1)} yrs`
+              : undefined
+          }
           tone="slate"
         />
       </div>
@@ -294,7 +374,7 @@ export function ReplayView({
         <div className="flex items-center gap-2">
           <TrendingDown className="w-4 h-4 text-rose-400" />
           <h4 className="text-sm font-semibold text-slate-100">
-            Synchronized S&amp;P 500 Drawdown (%) &amp; Annualized Spending Rate
+            Synchronized S&amp;P 500 &amp; NASDAQ Drawdown (%) &amp; Annualized Spending Rate
           </h4>
         </div>
 
@@ -340,6 +420,16 @@ export function ReplayView({
                 fillOpacity={0.25}
               />
               <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="nasdaqDrawdownPct"
+                name="NASDAQ Drawdown"
+                stroke="#c084fc"
+                dot={false}
+                strokeWidth={1.75}
+                connectNulls={false}
+              />
+              <Line
                 yAxisId="right"
                 type="monotone"
                 dataKey="annualWithdrawal"
@@ -359,10 +449,11 @@ export function ReplayView({
 interface StatPillProps {
   label: string;
   value: string;
+  nasdaqValue?: string;
   tone: 'emerald' | 'rose' | 'sky' | 'amber' | 'slate';
 }
 
-function StatPill({ label, value, tone }: StatPillProps) {
+function StatPill({ label, value, nasdaqValue, tone }: StatPillProps) {
   const textTone = {
     emerald: 'text-emerald-400',
     rose: 'text-rose-400',
@@ -375,6 +466,11 @@ function StatPill({ label, value, tone }: StatPillProps) {
     <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
       <div className="text-[11px] text-slate-400">{label}</div>
       <div className={`text-sm font-bold mt-0.5 ${textTone}`}>{value}</div>
+      {nasdaqValue && (
+        <div className="text-[10px] text-purple-300/90 mt-1">
+          NASDAQ: {nasdaqValue}
+        </div>
+      )}
     </div>
   );
 }

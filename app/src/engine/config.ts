@@ -1,5 +1,6 @@
 import rawSimulationConfig from '../../../simulation.config.json';
 import type {
+  AccountType,
   CashReserveMode,
   DeploymentStrategy,
   MarketTimingStrategy,
@@ -8,6 +9,8 @@ import type {
   SimulationParams,
   WithdrawalStrategy,
 } from './types';
+
+const ACCOUNT_TYPES: readonly AccountType[] = ['non_reg', 'tfsa', 'rrsp'] as const;
 
 const REBALANCE_MODES = ['annual', 'threshold', 'none'] as const;
 const DEPLOYMENT_STRATEGIES = [
@@ -53,6 +56,31 @@ function readEnumValue<T extends string>(
     );
   }
   return val as T;
+}
+
+function readWithdrawalOrder(obj: Record<string, unknown>): AccountType[] {
+  const val = obj.withdrawalOrder;
+  if (!Array.isArray(val) || val.length !== ACCOUNT_TYPES.length) {
+    throw new Error(
+      `Invalid simulation config: "withdrawalOrder" must be an array of ${ACCOUNT_TYPES.length} unique account types [${ACCOUNT_TYPES.join(', ')}].`,
+    );
+  }
+  const seen = new Set<string>();
+  const result: AccountType[] = [];
+  for (const item of val) {
+    if (
+      typeof item !== 'string' ||
+      !(ACCOUNT_TYPES as readonly string[]).includes(item) ||
+      seen.has(item)
+    ) {
+      throw new Error(
+        `Invalid simulation config: "withdrawalOrder" must contain each of [${ACCOUNT_TYPES.join(', ')}] exactly once.`,
+      );
+    }
+    seen.add(item);
+    result.push(item as AccountType);
+  }
+  return result;
 }
 
 /** Validates and parses a raw JSON object into typed SimulationParams. */
@@ -120,6 +148,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
       'simulationGranularity',
       SIMULATION_GRANULARITIES,
     ),
+    withdrawalOrder: readWithdrawalOrder(obj),
   };
 }
 

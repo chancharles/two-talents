@@ -1,27 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import rawSimulationConfig from '../../../simulation.config.json';
 import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from './config';
 
 describe('simulation.config.json loader & validator', () => {
   it('loads baseline defaults cleanly from simulation.config.json', () => {
-    expect(INITIAL_SIMULATION_PARAMS.nonRegCad).toBe(1_000_000);
-    expect(INITIAL_SIMULATION_PARAMS.nonRegUsd).toBe(600_000);
-    expect(INITIAL_SIMULATION_PARAMS.fxUsdToCad).toBe(1.38);
-    expect(INITIAL_SIMULATION_PARAMS.tfsaCad).toBe(300_000);
-    expect(INITIAL_SIMULATION_PARAMS.rrspCad).toBe(300_000);
-    expect(INITIAL_SIMULATION_PARAMS.cashReserveCad).toBe(500_000);
-    expect(INITIAL_SIMULATION_PARAMS.annualSpendingCad).toBe(80_000);
-    expect(INITIAL_SIMULATION_PARAMS.horizonYears).toBe(40);
-    expect(INITIAL_SIMULATION_PARAMS.withdrawalStrategy).toBe('cash_bucket');
-    expect(INITIAL_SIMULATION_PARAMS.cashReserveMode).toBe('dynamic_bucket');
-    expect(INITIAL_SIMULATION_PARAMS.rebalanceMode).toBe('annual');
-    expect(INITIAL_SIMULATION_PARAMS.deploymentStrategy).toBe('lump_sum');
-    expect(INITIAL_SIMULATION_PARAMS.drawdownTranchesInitialPct).toBe(0.4);
-    expect(INITIAL_SIMULATION_PARAMS.glidepathStepMonths).toBe(12);
-    expect(INITIAL_SIMULATION_PARAMS.marketTimingStrategy).toBe('buy_and_hold');
-    expect(INITIAL_SIMULATION_PARAMS.drawdownExitDropPct).toBe(0.1);
-    expect(INITIAL_SIMULATION_PARAMS.drawdownExitReentryMonths).toBe(12);
-    expect(INITIAL_SIMULATION_PARAMS.drawdownExitSpreadMonths).toBe(1);
-    expect(INITIAL_SIMULATION_PARAMS.simulationGranularity).toBe('monthly');
+    expect(INITIAL_SIMULATION_PARAMS).toEqual(rawSimulationConfig);
+    expect(INITIAL_SIMULATION_PARAMS.simulationGranularity).toBe('daily');
+    expect(INITIAL_SIMULATION_PARAMS.withdrawalOrder).toEqual(['non_reg', 'rrsp', 'tfsa']);
   });
 
   it('rejects non-object inputs', () => {
@@ -115,9 +100,41 @@ describe('simulation.config.json loader & validator', () => {
     const custom = parseSimulationParams({
       ...INITIAL_SIMULATION_PARAMS,
       marketTimingStrategy: 'dip_buy_ath_sell',
-      simulationGranularity: 'daily',
+      simulationGranularity: 'monthly',
+      withdrawalOrder: ['tfsa', 'non_reg', 'rrsp'],
     });
     expect(custom.marketTimingStrategy).toBe('dip_buy_ath_sell');
-    expect(custom.simulationGranularity).toBe('daily');
+    expect(custom.simulationGranularity).toBe('monthly');
+    expect(custom.withdrawalOrder).toEqual(['tfsa', 'non_reg', 'rrsp']);
+  });
+
+  it('rejects invalid withdrawalOrder arrays', () => {
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        withdrawalOrder: ['non_reg', 'tfsa'],
+      }),
+    ).toThrow(/withdrawalOrder/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        withdrawalOrder: ['non_reg', 'non_reg', 'tfsa'],
+      }),
+    ).toThrow(/withdrawalOrder/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        withdrawalOrder: ['non_reg', 'fhsa', 'tfsa'],
+      }),
+    ).toThrow(/withdrawalOrder/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        withdrawalOrder: 'non_reg',
+      }),
+    ).toThrow(/withdrawalOrder/);
   });
 });

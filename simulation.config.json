@@ -1,10 +1,10 @@
 {
-  "nonRegCad": 0,
+  "nonRegCad": 1000000,
   "nonRegUsd": 0,
   "fxUsdToCad": 1.38,
   "tfsaCad": 0,
   "rrspCad": 0,
-  "cashReserveCad": 0,
+  "cashReserveCad": 100000,
   "annualSpendingCad": 0,
   "inflationRate": 0.04,
   "horizonYears": 40,
@@ -31,5 +31,6 @@
   "drawdownExitDropPct": 0.1,
   "drawdownExitReentryMonths": 12,
   "drawdownExitSpreadMonths": 1,
-  "simulationGranularity": "monthly"
+  "simulationGranularity": "daily",
+  "withdrawalOrder": ["non_reg", "rrsp", "tfsa"]
 }

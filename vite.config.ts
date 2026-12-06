@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
-const DATA_FILES = ['sp500.json', 'xei.json', 'vcn.json'] as const;
+const DATA_FILES = ['sp500.json', 'nasdaq.json'] as const;
 const APP_DIR = path.resolve(__dirname, 'app');
 const DATA_DIR = path.resolve(__dirname, 'data');
 
