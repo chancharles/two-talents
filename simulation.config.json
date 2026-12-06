@@ -33,6 +33,7 @@
   "guardrailCutPct": 0.15,
   "marketTimingStrategy": "buy_and_hold",
   "athTriggerIndex": "sp500",
+  "drawdownReference": "ath",
   "drawdownExitDropPct": 0.1,
   "drawdownExitReentryMonths": 12,
   "drawdownExitSpreadMonths": 1,

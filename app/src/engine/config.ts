@@ -5,6 +5,7 @@ import type {
   AthTriggerIndex,
   CashReserveMode,
   DeploymentStrategy,
+  DrawdownReference,
   FilingStatus,
   MarketTimingStrategy,
   ProvinceCode,
@@ -16,6 +17,7 @@ import type {
 
 const ACCOUNT_TYPES: readonly AccountType[] = ['non_reg', 'tfsa', 'rrsp'] as const;
 const ATH_TRIGGER_INDICES: readonly AthTriggerIndex[] = ['sp500', 'nasdaq'] as const;
+const DRAWDOWN_REFERENCES: readonly DrawdownReference[] = ['ath', 'local_peak'] as const;
 const FILING_STATUSES: readonly FilingStatus[] = ['single', 'couple'] as const;
 
 const REBALANCE_MODES = ['annual', 'threshold', 'none'] as const;
@@ -154,6 +156,11 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
       obj,
       'athTriggerIndex',
       ATH_TRIGGER_INDICES,
+    ),
+    drawdownReference: readEnumValue<DrawdownReference>(
+      obj,
+      'drawdownReference',
+      DRAWDOWN_REFERENCES,
     ),
     drawdownExitDropPct: readFiniteNumber(obj, 'drawdownExitDropPct'),
     drawdownExitReentryMonths: readFiniteNumber(obj, 'drawdownExitReentryMonths'),

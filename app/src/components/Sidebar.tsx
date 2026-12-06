@@ -32,6 +32,7 @@ import type {
   AthTriggerIndex,
   CashReserveMode,
   DeploymentStrategy,
+  DrawdownReference,
   FilingStatus,
   MarketTimingStrategy,
   ProvinceCode,
@@ -711,6 +712,34 @@ export function Sidebar({
           </div>
           <p className="text-[10px] text-slate-400 leading-snug">
             Index used for ATH Drawdown Exit and Dip Buy → ATH Sell triggers (NASDAQ from 1971-02 onward; S&amp;P 500 fallback earlier).
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <span className="text-xs text-slate-300 block">Peak Reference</span>
+          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
+            {(
+              [
+                { value: 'ath', label: 'All-Time High' },
+                { value: 'local_peak', label: 'Peak Since Entry' },
+              ] as Array<{ value: DrawdownReference; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => update('drawdownReference', opt.value)}
+                className={`py-1 rounded-md font-medium transition cursor-pointer ${
+                  params.drawdownReference === opt.value
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Peak Since Entry measures drops from the highest close since retirement start or last re-entry (so post-bubble crashes like 2007–08 NASDAQ still trigger).
           </p>
         </div>
 

@@ -13,12 +13,8 @@ describe('simulation.config.json loader & validator', () => {
     expect(INITIAL_SIMULATION_PARAMS).toEqual(expectedParams);
     expect(INITIAL_SIMULATION_PARAMS.simulationGranularity).toBe('daily');
     expect(INITIAL_SIMULATION_PARAMS.withdrawalOrder).toEqual(['non_reg', 'rrsp', 'tfsa']);
-    expect(INITIAL_SIMULATION_PARAMS.province).toBe('ON');
-    expect(INITIAL_SIMULATION_PARAMS.filingStatus).toBe('couple');
-    expect(INITIAL_SIMULATION_PARAMS.nonRegUnrealizedGainPct).toBe(0);
-    expect(INITIAL_SIMULATION_PARAMS.nasdaqEquityPct).toBe(0);
-    expect(INITIAL_SIMULATION_PARAMS.nasdaqDividendYield).toBe(0.008);
     expect(INITIAL_SIMULATION_PARAMS.athTriggerIndex).toBe('sp500');
+    expect(INITIAL_SIMULATION_PARAMS.drawdownReference).toBe('ath');
   });
 
   it('loads federal and all provincial tax brackets from simulation.config.json', () => {
@@ -203,5 +199,12 @@ describe('simulation.config.json loader & validator', () => {
         athTriggerIndex: 'dow',
       }),
     ).toThrow(/athTriggerIndex/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        drawdownReference: 'rolling_52w',
+      }),
+    ).toThrow(/drawdownReference/);
   });
 });

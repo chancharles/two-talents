@@ -906,5 +906,53 @@ describe('S&P 500 Simulation Engine', () => {
     expect(
       txs.some((t) => t.type === 'sell' && t.reason.includes('(NDX)')),
     ).toBe(true);
+
+    // 2007-10 NASDAQ: 'ath' does NOT sell in 2007-08 (still below 2000 ATH), whereas 'local_peak' DOES sell
+    const idx2007 = findIndexByYm(series, '2007-10');
+    const ndx2007Ath = simulateCohort(
+      series,
+      idx2007,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        marketTimingStrategy: 'drawdown_exit',
+        athTriggerIndex: 'nasdaq',
+        drawdownReference: 'ath',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        simulationGranularity: 'daily',
+      },
+      spDaily,
+      { recordTransactions: true, nasdaqLookup },
+    );
+    const ndx2007LocalPeak = simulateCohort(
+      series,
+      idx2007,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        marketTimingStrategy: 'drawdown_exit',
+        athTriggerIndex: 'nasdaq',
+        drawdownReference: 'local_peak',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        simulationGranularity: 'daily',
+      },
+      spDaily,
+      { recordTransactions: true, nasdaqLookup },
+    );
+    expect(
+      (ndx2007Ath.transactions ?? []).some(
+        (t) => t.type === 'sell' && (t.ym.startsWith('2007') || t.ym.startsWith('2008')),
+      ),
+    ).toBe(false);
+    expect(
+      (ndx2007LocalPeak.transactions ?? []).some(
+        (t) =>
+          t.type === 'sell' &&
+          t.reason.includes('Peak Drawdown Exit') &&
+          (t.ym.startsWith('2007') || t.ym.startsWith('2008')),
+      ),
+    ).toBe(true);
   });
 });

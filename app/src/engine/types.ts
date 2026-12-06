@@ -68,6 +68,8 @@ export type RebalanceMode = 'annual' | 'threshold' | 'none';
 
 export type AthTriggerIndex = 'sp500' | 'nasdaq';
 
+export type DrawdownReference = 'ath' | 'local_peak';
+
 export interface NasdaqLookup {
   monthlyByYm: Map<string, MonthlyPoint>;
   dailyByDate: Map<string, DailyPoint>;
@@ -131,6 +133,7 @@ export interface SimulationParams {
   guardrailCutPct: number;
   marketTimingStrategy: MarketTimingStrategy;
   athTriggerIndex: AthTriggerIndex;
+  drawdownReference: DrawdownReference;
   drawdownExitDropPct: number;
   drawdownExitReentryMonths: number;
   drawdownExitSpreadMonths: number;
