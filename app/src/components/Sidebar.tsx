@@ -156,23 +156,23 @@ export function Sidebar({
         <div className="flex justify-between">
           <span className="text-slate-400">Reserve Coverage</span>
           <span className="font-medium text-sky-400">
-            {(
-              params.cashReserveCad / Math.max(1, params.annualSpendingCad)
-            ).toFixed(1)}{' '}
-            yrs
+            {params.annualSpendingCad > 0
+              ? `${(params.cashReserveCad / params.annualSpendingCad).toFixed(1)} yrs`
+              : '∞'}
           </span>
         </div>
       </div>
 
-      {/* 0. Simulation Granularity (collapsed by default) */}
+      {/* 0. Baseline Profile & Settings (collapsed by default) */}
       <CollapsibleSection
-        title="Simulation Granularity"
-        badge={params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}
+        title="Baseline Profile & Settings"
+        badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'} · ${params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}`}
         isOpen={openSections.granularity}
         onToggle={() => toggleSection('granularity')}
         withBorder={false}
       >
         <div className="space-y-1">
+          <span className="text-[11px] text-slate-400 block">Simulation Granularity</span>
           <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
             {(['monthly', 'daily'] as SimulationGranularity[]).map((mode) => (
               <button
@@ -195,117 +195,7 @@ export function Sidebar({
               : 'Evaluates market-timing triggers and drawdowns at each month-end close.'}
           </p>
         </div>
-      </CollapsibleSection>
 
-      {/* 1. Accounts & FX */}
-      <CollapsibleSection
-        title="Accounts & Currency"
-        badge={formatCad(totalWealthCad, true)}
-        isOpen={openSections.accounts}
-        onToggle={() => toggleSection('accounts')}
-      >
-        <div className="grid grid-cols-2 gap-2.5">
-          <NumberField
-            label="Non-Reg CAD"
-            value={params.nonRegCad}
-            step={50_000}
-            onChange={(v) => update('nonRegCad', v)}
-          />
-          <NumberField
-            label="Non-Reg USD"
-            value={params.nonRegUsd}
-            step={50_000}
-            onChange={(v) => update('nonRegUsd', v)}
-          />
-          <NumberField
-            label="TFSA (CAD)"
-            value={params.tfsaCad}
-            step={10_000}
-            onChange={(v) => update('tfsaCad', v)}
-          />
-          <NumberField
-            label="RRSP (CAD)"
-            value={params.rrspCad}
-            step={10_000}
-            onChange={(v) => update('rrspCad', v)}
-          />
-          <NumberField
-            label="5-Yr Cash Reserve"
-            value={params.cashReserveCad}
-            step={25_000}
-            onChange={(v) => update('cashReserveCad', v)}
-          />
-          <NumberField
-            label="USD / CAD FX"
-            value={params.fxUsdToCad}
-            step={0.02}
-            max={2.0}
-            onChange={(v) => update('fxUsdToCad', v)}
-          />
-        </div>
-        {(() => {
-          const cashStartLocked = isCashStartStrategy(params);
-          return (
-            <div className="space-y-1">
-              <NumberField
-                label="Non-Reg Unrealized Gain (%)"
-                value={
-                  cashStartLocked
-                    ? 0
-                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
-                }
-                max={100}
-                step={5}
-                disabled={cashStartLocked}
-                onChange={(v) =>
-                  update(
-                    'nonRegUnrealizedGainPct',
-                    Math.max(0, Math.min(1, v / 100)),
-                  )
-                }
-              />
-              <p className="text-[10px] text-slate-400 leading-snug">
-                {cashStartLocked
-                  ? 'Locked to 0% because the selected deployment/timing strategy starts from cash.'
-                  : '0% if starting from cash; higher if holding appreciated stocks.'}
-              </p>
-            </div>
-          );
-        })()}
-      </CollapsibleSection>
-
-      {/* 2. Spending, Inflation & Tax */}
-      <CollapsibleSection
-        title="Runway, Spending & Inflation"
-        badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
-        isOpen={openSections.spending}
-        onToggle={() => toggleSection('spending')}
-      >
-        <SliderField
-          label="Annual Expenses (Today's CAD)"
-          display={formatCad(params.annualSpendingCad)}
-          min={30_000}
-          max={150_000}
-          step={2_500}
-          value={params.annualSpendingCad}
-          onChange={(v) => update('annualSpendingCad', v)}
-        />
-        <SliderField
-          label="Annual Inflation Rate"
-          display={formatPct(params.inflationRate, 1)}
-          min={0.01}
-          max={0.08}
-          step={0.005}
-          value={params.inflationRate}
-          onChange={(v) => update('inflationRate', v)}
-        />
-        <NumberField
-          label="Runway (Years)"
-          value={params.horizonYears}
-          max={60}
-          step={5}
-          onChange={(v) => update('horizonYears', v)}
-        />
         <div className="grid grid-cols-2 gap-2.5">
           {(() => {
             const provCfg = PROVINCIAL_TAX_CONFIG[params.province];
@@ -403,6 +293,7 @@ export function Sidebar({
             </div>
           </div>
         </div>
+
         <div className="grid grid-cols-2 gap-2.5">
           <NumberField
             label="CPP/OAS (CAD/yr)"
@@ -419,6 +310,15 @@ export function Sidebar({
             onChange={(v) => update('cppOasStartYear', v)}
           />
         </div>
+
+        <NumberField
+          label="USD / CAD FX"
+          value={params.fxUsdToCad}
+          step={0.02}
+          max={2.0}
+          onChange={(v) => update('fxUsdToCad', v)}
+        />
+
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
           <div>
             <span className="font-semibold text-emerald-300">Canadian Tax Brackets:</span>{' '}
@@ -426,8 +326,8 @@ export function Sidebar({
             <strong className="text-slate-200">Couple</strong> splits taxable income 50/50. Income stacks YTD across each 12-month year.
           </div>
           <div>
-            <span className="font-semibold text-amber-300">Non-Reg Unrealized Gain %:</span>{' '}
-            Starting unrealized gain fraction of Non-Reg funds (set in Accounts &amp; Currency). Existing gains plus future growth above starting cost basis are taxed at 50% inclusion on withdrawal.{' '}
+            <span className="font-semibold text-amber-300">Account Tax Rules:</span>{' '}
+            Non-Reg gains above starting cost basis are taxed at 50% inclusion on withdrawal;{' '}
             <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
             <strong className="text-slate-200">TFSA</strong> is 0%.
           </div>
@@ -436,6 +336,110 @@ export function Sidebar({
             Annual government pension in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in the selected year.
           </div>
         </div>
+      </CollapsibleSection>
+
+      {/* 1. Accounts */}
+      <CollapsibleSection
+        title="Accounts"
+        badge={formatCad(totalWealthCad, true)}
+        isOpen={openSections.accounts}
+        onToggle={() => toggleSection('accounts')}
+      >
+        <div className="grid grid-cols-2 gap-2.5">
+          <NumberField
+            label="Non-Reg CAD"
+            value={params.nonRegCad}
+            step={50_000}
+            onChange={(v) => update('nonRegCad', v)}
+          />
+          <NumberField
+            label="Non-Reg USD"
+            value={params.nonRegUsd}
+            step={50_000}
+            onChange={(v) => update('nonRegUsd', v)}
+          />
+          <NumberField
+            label="TFSA (CAD)"
+            value={params.tfsaCad}
+            step={10_000}
+            onChange={(v) => update('tfsaCad', v)}
+          />
+          <NumberField
+            label="RRSP (CAD)"
+            value={params.rrspCad}
+            step={10_000}
+            onChange={(v) => update('rrspCad', v)}
+          />
+        </div>
+        <NumberField
+          label="5-Yr Cash Reserve"
+          value={params.cashReserveCad}
+          step={25_000}
+          onChange={(v) => update('cashReserveCad', v)}
+        />
+        {(() => {
+          const cashStartLocked = isCashStartStrategy(params);
+          return (
+            <div className="space-y-1">
+              <NumberField
+                label="Non-Reg Unrealized Gain (%)"
+                value={
+                  cashStartLocked
+                    ? 0
+                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
+                }
+                max={100}
+                step={5}
+                disabled={cashStartLocked}
+                onChange={(v) =>
+                  update(
+                    'nonRegUnrealizedGainPct',
+                    Math.max(0, Math.min(1, v / 100)),
+                  )
+                }
+              />
+              <p className="text-[10px] text-slate-400 leading-snug">
+                {cashStartLocked
+                  ? 'Locked to 0% because the selected deployment/timing strategy starts from cash.'
+                  : '0% if starting from cash; higher if holding appreciated stocks.'}
+              </p>
+            </div>
+          );
+        })()}
+      </CollapsibleSection>
+
+      {/* 2. Runway, Spending & Inflation */}
+      <CollapsibleSection
+        title="Runway, Spending & Inflation"
+        badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
+        isOpen={openSections.spending}
+        onToggle={() => toggleSection('spending')}
+      >
+        <SliderField
+          label="Annual Expenses (Today's CAD)"
+          display={formatCad(params.annualSpendingCad)}
+          min={0}
+          max={150_000}
+          step={2_500}
+          value={params.annualSpendingCad}
+          onChange={(v) => update('annualSpendingCad', v)}
+        />
+        <SliderField
+          label="Annual Inflation Rate"
+          display={formatPct(params.inflationRate, 1)}
+          min={0.01}
+          max={0.08}
+          step={0.005}
+          value={params.inflationRate}
+          onChange={(v) => update('inflationRate', v)}
+        />
+        <NumberField
+          label="Runway (Years)"
+          value={params.horizonYears}
+          max={60}
+          step={5}
+          onChange={(v) => update('horizonYears', v)}
+        />
       </CollapsibleSection>
 
       {/* 3. Asset Allocation & Return Assumptions */}
