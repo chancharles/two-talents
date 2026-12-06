@@ -6,7 +6,6 @@ import { Sidebar } from './components/Sidebar';
 import { StrategyGuideModal } from './components/StrategyGuideModal';
 import { StrategyOptimizerModal } from './components/StrategyOptimizerModal';
 import {
-  compareStrategies,
   DEFAULT_PARAMS,
   runHistoricalGauntlet,
 } from './engine/simulator';
@@ -101,44 +100,6 @@ export function App() {
       nasdaqLookup,
     );
   }, [series, activeTab, debouncedParams, dailySeries, nasdaqLookup]);
-
-  const strategyRows = useMemo(() => {
-    if (!series || activeTab !== 'gauntlet') return [];
-    return compareStrategies(
-      series,
-      debouncedParams,
-      dailySeries ?? undefined,
-      nasdaqLookup,
-    );
-  }, [series, activeTab, debouncedParams, dailySeries, nasdaqLookup]);
-
-  const pureNasdaqParams = useMemo(
-    () => ({
-      ...debouncedParams,
-      dividendYield: debouncedParams.nasdaqDividendYield,
-      nasdaqEquityPct: 0,
-      athTriggerIndex: 'sp500' as const,
-    }),
-    [debouncedParams],
-  );
-
-  const nasdaqGauntletSummary = useMemo(() => {
-    if (!nasdaqSeries || activeTab !== 'gauntlet') return null;
-    return runHistoricalGauntlet(
-      nasdaqSeries,
-      pureNasdaqParams,
-      nasdaqDailySeries ?? undefined,
-    );
-  }, [nasdaqSeries, activeTab, pureNasdaqParams, nasdaqDailySeries]);
-
-  const nasdaqStrategyRows = useMemo(() => {
-    if (!nasdaqSeries || activeTab !== 'gauntlet') return [];
-    return compareStrategies(
-      nasdaqSeries,
-      pureNasdaqParams,
-      nasdaqDailySeries ?? undefined,
-    );
-  }, [nasdaqSeries, activeTab, pureNasdaqParams, nasdaqDailySeries]);
 
   if (error) {
     return (
@@ -262,9 +223,6 @@ export function App() {
             {activeTab === 'gauntlet' && gauntletSummary && (
               <GauntletView
                 summary={gauntletSummary}
-                strategyRows={strategyRows}
-                nasdaqSummary={nasdaqGauntletSummary}
-                nasdaqStrategyRows={nasdaqStrategyRows}
                 realMode={realMode}
                 horizonYears={debouncedParams.horizonYears}
                 selectedStartYm={selectedStartYm}
@@ -272,7 +230,6 @@ export function App() {
                   setSelectedStartYm(ym);
                   setActiveTab('replay');
                 }}
-                onOpenStrategyGuide={() => setShowStrategyGuide(true)}
               />
             )}
             {activeTab === 'replay' && (

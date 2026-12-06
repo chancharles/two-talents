@@ -15,6 +15,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
+  Clock,
   TrendingDown,
 } from 'lucide-react';
 import { CRISIS_PRESETS, findIndexByYm } from '../engine/sp500';
@@ -64,23 +65,6 @@ export function ReplayView({
     [series, startIdx, params, dailySeries, nasdaqLookup],
   );
 
-  const nasdaqCohort = useMemo(() => {
-    if (!nasdaqSeries || nasdaqSeries.length === 0) return null;
-    if (selectedStartYm < nasdaqSeries[0].ym) return null;
-    const ndxIdx = findIndexByYm(nasdaqSeries, selectedStartYm);
-    return simulateCohort(
-      nasdaqSeries,
-      ndxIdx,
-      {
-        ...params,
-        dividendYield: params.nasdaqDividendYield,
-        nasdaqEquityPct: 0,
-        athTriggerIndex: 'sp500',
-      },
-      nasdaqDailySeries,
-    );
-  }, [nasdaqSeries, nasdaqDailySeries, selectedStartYm, params]);
-
   const nasdaqByYm = useMemo(() => {
     const map = new Map<string, MonthlyPoint>();
     if (!nasdaqSeries) return map;
@@ -102,6 +86,7 @@ export function ReplayView({
   const transactions = cohort.transactions ?? [];
   const buyCount = transactions.filter((t) => t.type === 'buy').length;
   const sellCount = transactions.filter((t) => t.type === 'sell').length;
+  const waitCount = transactions.filter((t) => t.type === 'wait').length;
 
   // Sample quarterly or every 3 months for crisp chart rendering (keep month 0 & final month)
   const chartData = useMemo(() => {
@@ -280,13 +265,6 @@ export function ReplayView({
               ? `Survived (${cohort.yearsSimulated}y)`
               : `Depleted Yr ${cohort.depletionYear}`
           }
-          nasdaqValue={
-            nasdaqCohort
-              ? nasdaqCohort.survived
-                ? `Survived (${nasdaqCohort.yearsSimulated}y)`
-                : `Depleted Yr ${nasdaqCohort.depletionYear}`
-              : undefined
-          }
           tone={cohort.survived ? 'emerald' : 'rose'}
         />
         <StatPill
@@ -295,44 +273,21 @@ export function ReplayView({
             realMode ? cohort.endingTotalReal : cohort.endingTotalNominal,
             true,
           )}
-          nasdaqValue={
-            nasdaqCohort
-              ? formatCad(
-                  realMode
-                    ? nasdaqCohort.endingTotalReal
-                    : nasdaqCohort.endingTotalNominal,
-                  true,
-                )
-              : undefined
-          }
           tone="sky"
         />
         <StatPill
           label="Min Real Wealth"
           value={formatCad(cohort.minTotalReal, true)}
-          nasdaqValue={
-            nasdaqCohort ? formatCad(nasdaqCohort.minTotalReal, true) : undefined
-          }
           tone={cohort.minTotalReal < cohort.startingTotalCad * 0.4 ? 'amber' : 'slate'}
         />
         <StatPill
           label="Max Real Portfolio DD"
           value={formatPct(cohort.maxRealPortfolioDrawdown, 1)}
-          nasdaqValue={
-            nasdaqCohort
-              ? formatPct(nasdaqCohort.maxRealPortfolioDrawdown, 1)
-              : undefined
-          }
           tone="amber"
         />
         <StatPill
           label="Longest Underwater"
           value={`${(cohort.longestUnderwaterMonths / 12).toFixed(1)} yrs`}
-          nasdaqValue={
-            nasdaqCohort
-              ? `${(nasdaqCohort.longestUnderwaterMonths / 12).toFixed(1)} yrs`
-              : undefined
-          }
           tone="slate"
         />
       </div>
@@ -427,6 +382,12 @@ export function ReplayView({
                 <ArrowUpRight className="w-3 h-3" />
                 {sellCount} {sellCount === 1 ? 'Sell' : 'Sells'}
               </span>
+              {waitCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-medium">
+                  <Clock className="w-3 h-3" />
+                  {waitCount} {waitCount === 1 ? 'Wait' : 'Waits'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -454,6 +415,7 @@ export function ReplayView({
                     const ndxClose =
                       nasdaqDailyByDate.get(tx.date) ?? nasdaqByYm.get(tx.ym)?.close ?? null;
                     const isBuy = tx.type === 'buy';
+                    const isWait = tx.type === 'wait';
                     return (
                       <tr
                         key={`${tx.date}-${tx.type}-${idx}`}
@@ -464,27 +426,44 @@ export function ReplayView({
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
                               isBuy
                                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                : isWait
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
                             }`}
                           >
                             {isBuy ? (
                               <ArrowDownLeft className="w-3 h-3" />
+                            ) : isWait ? (
+                              <Clock className="w-3 h-3" />
                             ) : (
                               <ArrowUpRight className="w-3 h-3" />
                             )}
-                            {isBuy ? 'Buy' : 'Sell'}
+                            {isBuy ? 'Buy' : isWait ? 'Wait' : 'Sell'}
                           </span>
                         </td>
                         <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap">
                           {tx.date}
                         </td>
-                        <td className="py-2 px-3 text-slate-300">{tx.reason}</td>
+                        <td className="py-2 px-3 text-slate-200">
+                          <div className="font-medium">{tx.reason}</div>
+                          {tx.detail && (
+                            <div className="text-[11px] text-slate-400">
+                              {tx.detail}
+                            </div>
+                          )}
+                        </td>
                         <td
                           className={`py-2 px-3 text-right font-semibold whitespace-nowrap ${
-                            isBuy ? 'text-emerald-300' : 'text-rose-300'
+                            isBuy
+                              ? 'text-emerald-300'
+                              : isWait
+                                ? 'text-slate-500'
+                                : 'text-rose-300'
                           }`}
                         >
-                          {formatCad(realMode ? tx.amountReal : tx.amountNominal)}
+                          {isWait
+                            ? '—'
+                            : formatCad(realMode ? tx.amountReal : tx.amountNominal)}
                         </td>
                         <td className="py-2 px-3 text-right text-slate-200 whitespace-nowrap">
                           {tx.sp500Close.toLocaleString('en-US', {
@@ -590,11 +569,10 @@ export function ReplayView({
 interface StatPillProps {
   label: string;
   value: string;
-  nasdaqValue?: string;
   tone: 'emerald' | 'rose' | 'sky' | 'amber' | 'slate';
 }
 
-function StatPill({ label, value, nasdaqValue, tone }: StatPillProps) {
+function StatPill({ label, value, tone }: StatPillProps) {
   const textTone = {
     emerald: 'text-emerald-400',
     rose: 'text-rose-400',
@@ -607,11 +585,6 @@ function StatPill({ label, value, nasdaqValue, tone }: StatPillProps) {
     <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
       <div className="text-[11px] text-slate-400">{label}</div>
       <div className={`text-sm font-bold mt-0.5 ${textTone}`}>{value}</div>
-      {nasdaqValue && (
-        <div className="text-[10px] text-purple-300/90 mt-1">
-          NASDAQ: {nasdaqValue}
-        </div>
-      )}
     </div>
   );
 }

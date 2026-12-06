@@ -167,6 +167,7 @@ describe('S&P 500 Simulation Engine', () => {
         close,
         priceReturn: idx > 0 ? close / prev - 1 : 0,
         ath: peak,
+        athDate: "2000-01",
         marketDrawdown: close / peak - 1,
       };
     });
@@ -265,6 +266,7 @@ describe('S&P 500 Simulation Engine', () => {
         close,
         priceReturn: idx > 0 ? close / prev - 1 : 0,
         ath: peak,
+        athDate: "2000-01",
         marketDrawdown: close / peak - 1,
       };
     });
@@ -330,6 +332,7 @@ describe('S&P 500 Simulation Engine', () => {
         close,
         priceReturn: idx > 0 ? close / prev - 1 : 0,
         ath: peak,
+        athDate: "2000-01",
         marketDrawdown: close / peak - 1,
       };
     });
@@ -368,13 +371,13 @@ describe('S&P 500 Simulation Engine', () => {
 
     // Synthetic intra-month -20% dip that recovers to -5% by month-end
     const syntheticMonthly: MonthlyPoint[] = [
-      { ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, marketDrawdown: 0 },
-      { ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: -0.05, ath: 100, marketDrawdown: -0.05 },
+      { ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, athDate: "2000-01-31", marketDrawdown: 0 },
+      { ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: -0.05, ath: 100, athDate: "2000-01-31", marketDrawdown: -0.05 },
     ];
     const syntheticDaily: DailyPoint[] = [
-      { date: '2000-01-31', ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, marketDrawdown: 0, isMonthEnd: true, daysInMonth: 1 },
-      { date: '2000-02-15', ym: '2000-02', year: 2000, month: 2, close: 80, priceReturn: -0.2, ath: 100, marketDrawdown: -0.2, isMonthEnd: false, daysInMonth: 2 },
-      { date: '2000-02-29', ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: 0.1875, ath: 100, marketDrawdown: -0.05, isMonthEnd: true, daysInMonth: 2 },
+      { date: '2000-01-31', ym: '2000-01', year: 2000, month: 1, close: 100, priceReturn: 0, ath: 100, athDate: "2000-01-31", marketDrawdown: 0, isMonthEnd: true, daysInMonth: 1 },
+      { date: '2000-02-15', ym: '2000-02', year: 2000, month: 2, close: 80, priceReturn: -0.2, ath: 100, athDate: "2000-01-31", marketDrawdown: -0.2, isMonthEnd: false, daysInMonth: 2 },
+      { date: '2000-02-29', ym: '2000-02', year: 2000, month: 2, close: 95, priceReturn: 0.1875, ath: 100, athDate: "2000-01-31", marketDrawdown: -0.05, isMonthEnd: true, daysInMonth: 2 },
     ];
 
     const base = {
@@ -484,6 +487,7 @@ describe('S&P 500 Simulation Engine', () => {
       close: 100,
       priceReturn: 0,
       ath: 100,
+      athDate: "2000-01",
       marketDrawdown: 0,
     }));
 
@@ -554,6 +558,7 @@ describe('S&P 500 Simulation Engine', () => {
         close,
         priceReturn: idx > 0 ? close / prev - 1 : 0,
         ath: peak,
+        athDate: "2000-01",
         marketDrawdown: close / peak - 1,
       };
     });
@@ -613,6 +618,7 @@ describe('S&P 500 Simulation Engine', () => {
         close,
         priceReturn: idx > 0 ? close / prev - 1 : 0,
         ath: peak,
+        athDate: "2000-01",
         marketDrawdown: close / peak - 1,
       };
     });
@@ -718,6 +724,7 @@ describe('S&P 500 Simulation Engine', () => {
       close: 100,
       priceReturn: 0,
       ath: 100,
+      athDate: "2000-01",
       marketDrawdown: 0,
     }));
 
@@ -951,8 +958,36 @@ describe('S&P 500 Simulation Engine', () => {
         (t) =>
           t.type === 'sell' &&
           t.reason.includes('Peak Drawdown Exit') &&
+          Boolean(t.detail?.includes('NASDAQ Peak')) &&
           (t.ym.startsWith('2007') || t.ym.startsWith('2008')),
       ),
     ).toBe(true);
+
+    // 100% Cash + drawdown_exit logs a 'wait' event when the wait window begins before Re-Entry Buy
+    const allCashWaitRes = simulateCohort(
+      series,
+      idx2007,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        deploymentStrategy: 'all_cash',
+        marketTimingStrategy: 'drawdown_exit',
+        athTriggerIndex: 'sp500',
+        drawdownReference: 'ath',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        simulationGranularity: 'daily',
+      },
+      spDaily,
+      { recordTransactions: true, nasdaqLookup },
+    );
+    const waitTxs = allCashWaitRes.transactions ?? [];
+    expect(waitTxs.length).toBeGreaterThanOrEqual(2);
+    expect(waitTxs[0].type).toBe('wait');
+    expect(waitTxs[0].reason).toContain('Wait Window Started');
+    expect(waitTxs[0].detail).toContain('S&P ATH');
+    expect(waitTxs[0].detail).toContain('2007-10-09');
+    expect(waitTxs[1].type).toBe('buy');
+    expect(waitTxs[1].reason).toContain('Re-Entry');
   });
 });

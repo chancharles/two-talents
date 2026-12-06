@@ -102,6 +102,7 @@ export function buildMonthlySeries(raw: RawSp500File): MonthlyPoint[] {
 
   const points: MonthlyPoint[] = [];
   let runningPeak = 0;
+  let runningPeakDate = '';
 
   for (let i = 0; i < sortedEntries.length; i += 1) {
     const [ym, entry] = sortedEntries[i];
@@ -112,6 +113,7 @@ export function buildMonthlySeries(raw: RawSp500File): MonthlyPoint[] {
 
     if (entry.c > runningPeak) {
       runningPeak = entry.c;
+      runningPeakDate = entry.d;
     }
     const marketDrawdown = runningPeak > 0 ? entry.c / runningPeak - 1 : 0;
 
@@ -122,6 +124,7 @@ export function buildMonthlySeries(raw: RawSp500File): MonthlyPoint[] {
       close: entry.c,
       priceReturn,
       ath: runningPeak,
+      athDate: runningPeakDate,
       marketDrawdown,
     });
   }
@@ -155,6 +158,7 @@ export function buildDailySeries(raw: RawSp500File): DailyPoint[] {
 
   const points: DailyPoint[] = [];
   let runningPeak = 0;
+  let runningPeakDate = '';
 
   for (let i = 0; i < sortedEntries.length; i += 1) {
     const [date, close] = sortedEntries[i];
@@ -166,6 +170,7 @@ export function buildDailySeries(raw: RawSp500File): DailyPoint[] {
 
     if (close > runningPeak) {
       runningPeak = close;
+      runningPeakDate = date;
     }
     const marketDrawdown = runningPeak > 0 ? close / runningPeak - 1 : 0;
     const isMonthEnd =
@@ -179,6 +184,7 @@ export function buildDailySeries(raw: RawSp500File): DailyPoint[] {
       close,
       priceReturn,
       ath: runningPeak,
+      athDate: runningPeakDate,
       marketDrawdown,
       isMonthEnd,
       daysInMonth: monthCounts.get(ym) ?? 1,

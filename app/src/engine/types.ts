@@ -21,6 +21,7 @@ export interface MonthlyPoint {
   close: number;
   priceReturn: number;
   ath: number;
+  athDate: string;
   marketDrawdown: number;
 }
 
@@ -32,6 +33,7 @@ export interface DailyPoint {
   close: number;
   priceReturn: number;
   ath: number;
+  athDate: string;
   marketDrawdown: number;
   isMonthEnd: boolean;
   daysInMonth: number;
@@ -41,6 +43,7 @@ export interface DipBuyAthSellState {
   buyTier: number;
   buyCycleStartCash: number;
   cycleAth: number;
+  cycleAthDate: string;
   sellTier: number;
   sellCycleStartInvested: number;
 }
@@ -171,13 +174,14 @@ export interface MonthlySnapshot {
 }
 
 export interface TradeTransaction {
-  type: 'buy' | 'sell';
+  type: 'buy' | 'sell' | 'wait';
   date: string;
   ym: string;
   amountNominal: number;
   amountReal: number;
   sp500Close: number;
   reason: string;
+  detail?: string;
 }
 
 export interface CohortResult {
