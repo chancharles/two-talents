@@ -51,15 +51,21 @@ function serveAndBundleMarketDataPlugin(): Plugin {
           });
         }
       }
+      this.emitFile({
+        type: 'asset',
+        fileName: '.nojekyll',
+        source: '',
+      });
     },
   };
 }
 
 export default defineConfig({
   root: APP_DIR,
+  base: './',
   plugins: [react(), tailwindcss(), serveAndBundleMarketDataPlugin()],
   build: {
-    outDir: path.resolve(__dirname, 'dist'),
+    outDir: path.resolve(__dirname, 'docs'),
     emptyOutDir: true,
   },
   server: {

@@ -11,7 +11,7 @@ description = "Start the local Vite development server"
 run = "npm run dev"
 
 [tasks.build]
-description = "Build the production bundle into dist/"
+description = "Build the production bundle into docs/"
 run = "npm run build"
 
 [tasks.preview]

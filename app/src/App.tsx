@@ -47,12 +47,12 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      fetch('/data/sp500.json').then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /data/sp500.json (HTTP ${res.status})`);
+      fetch('data/sp500.json').then((res) => {
+        if (!res.ok) throw new Error(`Failed to load data/sp500.json (HTTP ${res.status})`);
         return res.json() as Promise<RawSp500File>;
       }),
-      fetch('/data/nasdaq.json').then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /data/nasdaq.json (HTTP ${res.status})`);
+      fetch('data/nasdaq.json').then((res) => {
+        if (!res.ok) throw new Error(`Failed to load data/nasdaq.json (HTTP ${res.status})`);
         return res.json() as Promise<RawSp500File>;
       }),
     ])
