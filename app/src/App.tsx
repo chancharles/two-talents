@@ -10,7 +10,11 @@ import {
   DEFAULT_PARAMS,
   runHistoricalGauntlet,
 } from './engine/simulator';
-import { buildDailySeries, buildMonthlySeries } from './engine/sp500';
+import {
+  buildDailySeries,
+  buildMonthlySeries,
+  buildNasdaqLookup,
+} from './engine/sp500';
 import type {
   DailyPoint,
   MonthlyPoint,
@@ -83,25 +87,58 @@ export function App() {
     };
   }, []);
 
+  const nasdaqLookup = useMemo(
+    () => buildNasdaqLookup(nasdaqSeries, nasdaqDailySeries),
+    [nasdaqSeries, nasdaqDailySeries],
+  );
+
   const gauntletSummary = useMemo(() => {
     if (!series || activeTab !== 'gauntlet') return null;
-    return runHistoricalGauntlet(series, debouncedParams, dailySeries ?? undefined);
-  }, [series, activeTab, debouncedParams, dailySeries]);
+    return runHistoricalGauntlet(
+      series,
+      debouncedParams,
+      dailySeries ?? undefined,
+      nasdaqLookup,
+    );
+  }, [series, activeTab, debouncedParams, dailySeries, nasdaqLookup]);
 
   const strategyRows = useMemo(() => {
     if (!series || activeTab !== 'gauntlet') return [];
-    return compareStrategies(series, debouncedParams, dailySeries ?? undefined);
-  }, [series, activeTab, debouncedParams, dailySeries]);
+    return compareStrategies(
+      series,
+      debouncedParams,
+      dailySeries ?? undefined,
+      nasdaqLookup,
+    );
+  }, [series, activeTab, debouncedParams, dailySeries, nasdaqLookup]);
+
+  const pureNasdaqParams = useMemo(
+    () => ({
+      ...debouncedParams,
+      dividendYield: debouncedParams.nasdaqDividendYield,
+      nasdaqEquityPct: 0,
+      athTriggerIndex: 'sp500' as const,
+    }),
+    [debouncedParams],
+  );
 
   const nasdaqGauntletSummary = useMemo(() => {
     if (!nasdaqSeries || activeTab !== 'gauntlet') return null;
-    return runHistoricalGauntlet(nasdaqSeries, debouncedParams, nasdaqDailySeries ?? undefined);
-  }, [nasdaqSeries, activeTab, debouncedParams, nasdaqDailySeries]);
+    return runHistoricalGauntlet(
+      nasdaqSeries,
+      pureNasdaqParams,
+      nasdaqDailySeries ?? undefined,
+    );
+  }, [nasdaqSeries, activeTab, pureNasdaqParams, nasdaqDailySeries]);
 
   const nasdaqStrategyRows = useMemo(() => {
     if (!nasdaqSeries || activeTab !== 'gauntlet') return [];
-    return compareStrategies(nasdaqSeries, debouncedParams, nasdaqDailySeries ?? undefined);
-  }, [nasdaqSeries, activeTab, debouncedParams, nasdaqDailySeries]);
+    return compareStrategies(
+      nasdaqSeries,
+      pureNasdaqParams,
+      nasdaqDailySeries ?? undefined,
+    );
+  }, [nasdaqSeries, activeTab, pureNasdaqParams, nasdaqDailySeries]);
 
   if (error) {
     return (
@@ -244,6 +281,7 @@ export function App() {
                 dailySeries={dailySeries ?? undefined}
                 nasdaqSeries={nasdaqSeries}
                 nasdaqDailySeries={nasdaqDailySeries ?? undefined}
+                nasdaqLookup={nasdaqLookup}
                 params={debouncedParams}
                 realMode={realMode}
                 selectedStartYm={selectedStartYm}
@@ -266,6 +304,7 @@ export function App() {
         onClose={() => setShowOptimizer(false)}
         series={series}
         dailySeries={dailySeries ?? undefined}
+        nasdaqLookup={nasdaqLookup}
         params={debouncedParams}
         realMode={realMode}
         selectedStartYm={selectedStartYm}

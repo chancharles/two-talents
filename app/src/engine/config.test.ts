@@ -16,6 +16,9 @@ describe('simulation.config.json loader & validator', () => {
     expect(INITIAL_SIMULATION_PARAMS.province).toBe('ON');
     expect(INITIAL_SIMULATION_PARAMS.filingStatus).toBe('couple');
     expect(INITIAL_SIMULATION_PARAMS.nonRegUnrealizedGainPct).toBe(0);
+    expect(INITIAL_SIMULATION_PARAMS.nasdaqEquityPct).toBe(0);
+    expect(INITIAL_SIMULATION_PARAMS.nasdaqDividendYield).toBe(0.008);
+    expect(INITIAL_SIMULATION_PARAMS.athTriggerIndex).toBe('sp500');
   });
 
   it('loads federal and all provincial tax brackets from simulation.config.json', () => {
@@ -179,5 +182,26 @@ describe('simulation.config.json loader & validator', () => {
         nonRegUnrealizedGainPct: Number.NaN,
       }),
     ).toThrow(/nonRegUnrealizedGainPct/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        nasdaqEquityPct: Number.NaN,
+      }),
+    ).toThrow(/nasdaqEquityPct/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        nasdaqDividendYield: Number.NaN,
+      }),
+    ).toThrow(/nasdaqDividendYield/);
+
+    expect(() =>
+      parseSimulationParams({
+        ...INITIAL_SIMULATION_PARAMS,
+        athTriggerIndex: 'dow',
+      }),
+    ).toThrow(/athTriggerIndex/);
   });
 });

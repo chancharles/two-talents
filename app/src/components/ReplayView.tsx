@@ -19,7 +19,12 @@ import {
 } from 'lucide-react';
 import { CRISIS_PRESETS, findIndexByYm } from '../engine/sp500';
 import { simulateCohort } from '../engine/simulator';
-import type { DailyPoint, MonthlyPoint, SimulationParams } from '../engine/types';
+import type {
+  DailyPoint,
+  MonthlyPoint,
+  NasdaqLookup,
+  SimulationParams,
+} from '../engine/types';
 import { formatCad, formatPct } from '../utils/format';
 
 interface ReplayViewProps {
@@ -27,6 +32,7 @@ interface ReplayViewProps {
   dailySeries?: DailyPoint[];
   nasdaqSeries?: MonthlyPoint[];
   nasdaqDailySeries?: DailyPoint[];
+  nasdaqLookup?: NasdaqLookup;
   params: SimulationParams;
   realMode: boolean;
   selectedStartYm: string;
@@ -38,6 +44,7 @@ export function ReplayView({
   dailySeries,
   nasdaqSeries,
   nasdaqDailySeries,
+  nasdaqLookup,
   params,
   realMode,
   selectedStartYm,
@@ -52,15 +59,26 @@ export function ReplayView({
     () =>
       simulateCohort(series, startIdx, params, dailySeries, {
         recordTransactions: true,
+        nasdaqLookup,
       }),
-    [series, startIdx, params, dailySeries],
+    [series, startIdx, params, dailySeries, nasdaqLookup],
   );
 
   const nasdaqCohort = useMemo(() => {
     if (!nasdaqSeries || nasdaqSeries.length === 0) return null;
     if (selectedStartYm < nasdaqSeries[0].ym) return null;
     const ndxIdx = findIndexByYm(nasdaqSeries, selectedStartYm);
-    return simulateCohort(nasdaqSeries, ndxIdx, params, nasdaqDailySeries);
+    return simulateCohort(
+      nasdaqSeries,
+      ndxIdx,
+      {
+        ...params,
+        dividendYield: params.nasdaqDividendYield,
+        nasdaqEquityPct: 0,
+        athTriggerIndex: 'sp500',
+      },
+      nasdaqDailySeries,
+    );
   }, [nasdaqSeries, nasdaqDailySeries, selectedStartYm, params]);
 
   const nasdaqByYm = useMemo(() => {
@@ -381,7 +399,11 @@ export function ReplayView({
                 type="monotone"
                 dataKey="equities"
                 stackId="1"
-                name="Equities (S&P 500 TR Proxy)"
+                name={
+                  params.nasdaqEquityPct > 0
+                    ? `Equities (${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX)`
+                    : 'Equities (S&P 500 TR Proxy)'
+                }
                 stroke="#34d399"
                 fill="#059669"
                 fillOpacity={0.55}

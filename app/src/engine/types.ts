@@ -66,6 +66,13 @@ export type SimulationGranularity = 'monthly' | 'daily';
 
 export type RebalanceMode = 'annual' | 'threshold' | 'none';
 
+export type AthTriggerIndex = 'sp500' | 'nasdaq';
+
+export interface NasdaqLookup {
+  monthlyByYm: Map<string, MonthlyPoint>;
+  dailyByDate: Map<string, DailyPoint>;
+}
+
 export type AccountType = 'non_reg' | 'tfsa' | 'rrsp';
 
 export type ProvinceCode =
@@ -103,7 +110,9 @@ export interface SimulationParams {
 
   // Portfolio & Returns
   equityTargetPct: number;
+  nasdaqEquityPct: number;
   dividendYield: number;
+  nasdaqDividendYield: number;
   bondYield: number;
   cashYield: number;
   mer: number;
@@ -121,6 +130,7 @@ export interface SimulationParams {
   bucketDrawdownThreshold: number;
   guardrailCutPct: number;
   marketTimingStrategy: MarketTimingStrategy;
+  athTriggerIndex: AthTriggerIndex;
   drawdownExitDropPct: number;
   drawdownExitReentryMonths: number;
   drawdownExitSpreadMonths: number;

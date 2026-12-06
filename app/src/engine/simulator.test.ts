@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import nasdaqRaw from '../../../data/nasdaq.json';
 import sp500Raw from '../../../data/sp500.json';
-import { buildDailySeries, buildMonthlySeries, findIndexByYm } from './sp500';
+import {
+  buildDailySeries,
+  buildMonthlySeries,
+  buildNasdaqLookup,
+  findIndexByYm,
+} from './sp500';
 import {
   calculateCanadianTax,
   getAccountInclusionRate,
@@ -844,5 +849,62 @@ describe('S&P 500 Simulation Engine', () => {
     );
     const dipTxs = dipBuyRes.transactions ?? [];
     expect(dipTxs.some((t) => t.type === 'buy' && t.reason.startsWith('Dip Buy'))).toBe(true);
+  });
+
+  it('supports blending S&P 500 with NASDAQ, nasdaqDividendYield, and athTriggerIndex', () => {
+    const ndxMonthly = buildMonthlySeries(nasdaqRaw as RawSp500File);
+    const ndxDaily = buildDailySeries(nasdaqRaw as RawSp500File);
+    const spDaily = buildDailySeries(raw);
+    const nasdaqLookup = buildNasdaqLookup(ndxMonthly, ndxDaily);
+
+    const idx1995 = findIndexByYm(series, '1995-01');
+    const spOnly = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 5,
+        nasdaqEquityPct: 0,
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { nasdaqLookup },
+    );
+    const ndxBlended = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 5,
+        nasdaqEquityPct: 1,
+        nasdaqDividendYield: 0.02,
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { nasdaqLookup },
+    );
+    expect(ndxBlended.endingTotalNominal).not.toBeCloseTo(spOnly.endingTotalNominal, 0);
+
+    // Year 2000: NASDAQ dropped >10% from ATH earlier than S&P 500
+    const idx2000 = findIndexByYm(series, '2000-03');
+    const ndxTriggerRes = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        marketTimingStrategy: 'drawdown_exit',
+        athTriggerIndex: 'nasdaq',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        simulationGranularity: 'daily',
+      },
+      spDaily,
+      { recordTransactions: true, nasdaqLookup },
+    );
+    const txs = ndxTriggerRes.transactions ?? [];
+    expect(
+      txs.some((t) => t.type === 'sell' && t.reason.includes('(NDX)')),
+    ).toBe(true);
   });
 });

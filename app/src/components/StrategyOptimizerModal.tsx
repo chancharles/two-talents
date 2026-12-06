@@ -17,6 +17,7 @@ import {
 import type {
   DailyPoint,
   MonthlyPoint,
+  NasdaqLookup,
   SimulationParams,
   YearStrategyResult,
 } from '../engine/types';
@@ -27,6 +28,7 @@ interface StrategyOptimizerModalProps {
   onClose: () => void;
   series: MonthlyPoint[];
   dailySeries?: DailyPoint[];
+  nasdaqLookup?: NasdaqLookup;
   params: SimulationParams;
   realMode: boolean;
   selectedStartYm: string;
@@ -52,6 +54,7 @@ export function StrategyOptimizerModal({
   onClose,
   series,
   dailySeries,
+  nasdaqLookup,
   params,
   realMode,
   selectedStartYm,
@@ -81,8 +84,14 @@ export function StrategyOptimizerModal({
 
   const summary = useMemo(() => {
     if (!open) return null;
-    return evaluateStrategiesForYear(series, selectedYear, params, dailySeries);
-  }, [open, series, selectedYear, params, dailySeries]);
+    return evaluateStrategiesForYear(
+      series,
+      selectedYear,
+      params,
+      dailySeries,
+      nasdaqLookup,
+    );
+  }, [open, series, selectedYear, params, dailySeries, nasdaqLookup]);
 
   if (!open || !summary) return null;
 

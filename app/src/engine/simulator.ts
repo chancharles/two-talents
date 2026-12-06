@@ -13,6 +13,7 @@ import type {
   MarketTimingStrategy,
   MonthlyPoint,
   MonthlySnapshot,
+  NasdaqLookup,
   SimulationParams,
   StrategyComparisonRow,
   TradeTransaction,
@@ -22,6 +23,7 @@ import type {
 
 export interface SimulateCohortOptions {
   recordTransactions?: boolean;
+  nasdaqLookup?: NasdaqLookup;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = INITIAL_SIMULATION_PARAMS;
@@ -286,6 +288,7 @@ interface StepMonthContext {
   drawdownExitArmed: boolean;
   dipBuyAthSellState: DipBuyAthSellState;
   params: SimulationParams;
+  nasdaqLookup?: NasdaqLookup;
   onTrade?: (type: 'buy' | 'sell', amountNominal: number, reason: string) => void;
 }
 
@@ -678,7 +681,7 @@ function getInitialBuyReason(params: SimulationParams): string {
 }
 
 function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
-  const { params, point, monthOffset, onTrade } = ctx;
+  const { params, point, monthOffset, nasdaqLookup, onTrade } = ctx;
   let {
     equities,
     bonds,
@@ -702,11 +705,23 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
   }
   const localDrawdown = localPeakSp500 > 0 ? point.close / localPeakSp500 - 1 : 0;
 
-  // 1. Apply monthly investment returns (using dividend-adjusted ^GSPC total return proxy)
+  // 1. Apply monthly investment returns (blended S&P 500 + NASDAQ total return proxies)
   const monthlyDivFactor = Math.pow(1 + Math.max(0, params.dividendYield), 1 / 12);
+  const monthlyNdxDivFactor = Math.pow(
+    1 + Math.max(0, params.nasdaqDividendYield),
+    1 / 12,
+  );
   const monthlyMerFactor = 1 - Math.max(0, params.mer) / 12;
-  const monthlyEquityReturn =
+  const spEquityReturn =
     (1 + point.priceReturn) * monthlyDivFactor * monthlyMerFactor - 1;
+  const ndxPoint = nasdaqLookup?.monthlyByYm.get(point.ym);
+  const ndxWeight = Math.max(0, Math.min(1, params.nasdaqEquityPct));
+  const monthlyEquityReturn =
+    ndxWeight > 0 && ndxPoint
+      ? (1 - ndxWeight) * spEquityReturn +
+        ndxWeight *
+          ((1 + ndxPoint.priceReturn) * monthlyNdxDivFactor * monthlyMerFactor - 1)
+      : spEquityReturn;
   const monthlyBondReturn =
     Math.pow(1 + Math.max(-0.5, params.bondYield), 1 / 12) * monthlyMerFactor - 1;
   const monthlyCashReturn = Math.pow(1 + Math.max(0, params.cashYield), 1 / 12) - 1;
@@ -721,7 +736,14 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     accountBalances = scaleAccountBalances(accountBalances, nextInvestable / prevInvestable);
   }
 
-  // 1b. Market Timing
+  // 1b. Market Timing (uses S&P 500 or NASDAQ ATH/drawdown depending on athTriggerIndex)
+  const useNdxTrigger = params.athTriggerIndex === 'nasdaq' && Boolean(ndxPoint);
+  const triggerClose = useNdxTrigger && ndxPoint ? ndxPoint.close : point.close;
+  const triggerAth = useNdxTrigger && ndxPoint ? ndxPoint.ath : point.ath;
+  const triggerDrawdown =
+    useNdxTrigger && ndxPoint ? ndxPoint.marketDrawdown : point.marketDrawdown;
+  const triggerSuffix = useNdxTrigger ? ' (NDX)' : '';
+
   if (params.marketTimingStrategy === 'drawdown_exit') {
     const exitThreshold = getDrawdownExitThreshold(params);
     if (reentryMonthsRemaining > 0) {
@@ -747,7 +769,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
           );
         }
         if (reentrySpreadRemaining === 0) {
-          drawdownExitArmed = point.marketDrawdown > exitThreshold;
+          drawdownExitArmed = triggerDrawdown > exitThreshold;
         }
       }
     } else if (reentrySpreadRemaining > 0) {
@@ -767,20 +789,20 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
         onTrade('buy', deployed.deployedAmt, 'Re-Entry Tranche');
       }
       if (reentrySpreadRemaining === 0) {
-        drawdownExitArmed = point.marketDrawdown > exitThreshold;
+        drawdownExitArmed = triggerDrawdown > exitThreshold;
       }
     } else {
-      if (!drawdownExitArmed && point.marketDrawdown > exitThreshold) {
+      if (!drawdownExitArmed && triggerDrawdown > exitThreshold) {
         drawdownExitArmed = true;
       }
-      if (drawdownExitArmed && point.marketDrawdown <= exitThreshold) {
+      if (drawdownExitArmed && triggerDrawdown <= exitThreshold) {
         const exitAmt = equities + bonds;
         undeployedCash += exitAmt;
         equities = 0;
         bonds = 0;
         if (onTrade && exitAmt > 0.01) {
           const dropPct = Math.round(Math.abs(params.drawdownExitDropPct) * 100);
-          onTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)`);
+          onTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)${triggerSuffix}`);
         }
         reentryMonthsRemaining = Math.max(1, Math.round(params.drawdownExitReentryMonths));
         reentrySpreadRemaining = 0;
@@ -790,15 +812,17 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
   } else if (params.marketTimingStrategy === 'dip_buy_ath_sell') {
     const targetEqWeight = getTargetEquityWeight(params, monthOffset);
     const updated = applyDipBuyAthSell(
-      point.close,
-      point.ath,
-      point.marketDrawdown,
+      triggerClose,
+      triggerAth,
+      triggerDrawdown,
       targetEqWeight,
       equities,
       bonds,
       undeployedCash,
       dipBuyAthSellState,
-      onTrade,
+      onTrade
+        ? (type, amt, reason) => onTrade(type, amt, `${reason}${triggerSuffix}`)
+        : undefined,
     );
     equities = updated.equities;
     bonds = updated.bonds;
@@ -959,8 +983,20 @@ function simulateCohortDaily(
   let reentryDaysRemaining = 0;
   let reentrySpreadMonthsRemaining = 0;
   let reentrySpreadDaysUntilNext = 0;
-  let drawdownExitArmed = startDay.marketDrawdown > getDrawdownExitThreshold(params);
-  let dipBuyAthSellState = createInitialDipBuyAthSellState(startDay.ath);
+  const nasdaqLookup = options?.nasdaqLookup;
+  const startNdxDay = nasdaqLookup?.dailyByDate.get(startDay.date) ??
+    nasdaqLookup?.monthlyByYm.get(startPoint.ym);
+  const useStartNdxTrigger =
+    params.athTriggerIndex === 'nasdaq' && Boolean(startNdxDay);
+  const startTriggerAth =
+    useStartNdxTrigger && startNdxDay ? startNdxDay.ath : startDay.ath;
+  const startTriggerDrawdown =
+    useStartNdxTrigger && startNdxDay
+      ? startNdxDay.marketDrawdown
+      : startDay.marketDrawdown;
+
+  let drawdownExitArmed = startTriggerDrawdown > getDrawdownExitThreshold(params);
+  let dipBuyAthSellState = createInitialDipBuyAthSellState(startTriggerAth);
 
   let survived = true;
   let depletionYear: number | null = null;
@@ -997,10 +1033,15 @@ function simulateCohortDaily(
   ];
 
   const monthlyDivFactor = Math.pow(1 + Math.max(0, params.dividendYield), 1 / 12);
+  const monthlyNdxDivFactor = Math.pow(
+    1 + Math.max(0, params.nasdaqDividendYield),
+    1 / 12,
+  );
   const monthlyMerFactor = 1 - Math.max(0, params.mer) / 12;
   const monthlyBondFactor =
     Math.pow(1 + Math.max(-0.5, params.bondYield), 1 / 12) * monthlyMerFactor;
   const monthlyCashFactor = Math.pow(1 + Math.max(0, params.cashYield), 1 / 12);
+  const ndxWeight = Math.max(0, Math.min(1, params.nasdaqEquityPct));
 
   let monthOffset = 0;
   let dayInMonth = 0;
@@ -1015,9 +1056,17 @@ function simulateCohortDaily(
     const daysInMonth = Math.max(1, day.daysInMonth);
 
     const dailyDivFactor = Math.pow(monthlyDivFactor, 1 / daysInMonth);
+    const dailyNdxDivFactor = Math.pow(monthlyNdxDivFactor, 1 / daysInMonth);
     const dailyMerFactor = Math.pow(monthlyMerFactor, 1 / daysInMonth);
-    const dailyEquityReturn =
+    const spDailyEquityReturn =
       (1 + day.priceReturn) * dailyDivFactor * dailyMerFactor - 1;
+    const ndxDay = nasdaqLookup?.dailyByDate.get(day.date);
+    const dailyEquityReturn =
+      ndxWeight > 0 && ndxDay
+        ? (1 - ndxWeight) * spDailyEquityReturn +
+          ndxWeight *
+            ((1 + ndxDay.priceReturn) * dailyNdxDivFactor * dailyMerFactor - 1)
+        : spDailyEquityReturn;
     const dailyBondReturn = Math.pow(monthlyBondFactor, 1 / daysInMonth) - 1;
     const dailyCashReturn = Math.pow(monthlyCashFactor, 1 / daysInMonth) - 1;
 
@@ -1056,7 +1105,14 @@ function simulateCohortDaily(
         }
       : undefined;
 
-    // Daily Market Timing evaluation
+    // Daily Market Timing evaluation (uses S&P 500 or NASDAQ ATH/drawdown depending on athTriggerIndex)
+    const useNdxTrigger = params.athTriggerIndex === 'nasdaq' && Boolean(ndxDay);
+    const triggerClose = useNdxTrigger && ndxDay ? ndxDay.close : day.close;
+    const triggerAth = useNdxTrigger && ndxDay ? ndxDay.ath : day.ath;
+    const triggerDrawdown =
+      useNdxTrigger && ndxDay ? ndxDay.marketDrawdown : day.marketDrawdown;
+    const triggerSuffix = useNdxTrigger ? ' (NDX)' : '';
+
     const approxMonthOffset = monthOffset + (day.isMonthEnd ? 1 : dayInMonth / daysInMonth);
     if (params.marketTimingStrategy === 'drawdown_exit') {
       const exitThreshold = getDrawdownExitThreshold(params);
@@ -1085,7 +1141,7 @@ function simulateCohortDaily(
           if (reentrySpreadMonthsRemaining > 0) {
             reentrySpreadDaysUntilNext = 21;
           } else {
-            drawdownExitArmed = day.marketDrawdown > exitThreshold;
+            drawdownExitArmed = triggerDrawdown > exitThreshold;
           }
         }
       } else if (reentrySpreadMonthsRemaining > 0) {
@@ -1109,21 +1165,21 @@ function simulateCohortDaily(
           if (reentrySpreadMonthsRemaining > 0) {
             reentrySpreadDaysUntilNext = 21;
           } else {
-            drawdownExitArmed = day.marketDrawdown > exitThreshold;
+            drawdownExitArmed = triggerDrawdown > exitThreshold;
           }
         }
       } else {
-        if (!drawdownExitArmed && day.marketDrawdown > exitThreshold) {
+        if (!drawdownExitArmed && triggerDrawdown > exitThreshold) {
           drawdownExitArmed = true;
         }
-        if (drawdownExitArmed && day.marketDrawdown <= exitThreshold) {
+        if (drawdownExitArmed && triggerDrawdown <= exitThreshold) {
           const exitAmt = equities + bonds;
           undeployedCash += exitAmt;
           equities = 0;
           bonds = 0;
           if (recordDailyTrade && exitAmt > 0.01) {
             const dropPct = Math.round(Math.abs(params.drawdownExitDropPct) * 100);
-            recordDailyTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)`);
+            recordDailyTrade('sell', exitAmt, `ATH Drawdown Exit (-${dropPct}%)${triggerSuffix}`);
           }
           reentryDaysRemaining = Math.max(
             1,
@@ -1137,15 +1193,17 @@ function simulateCohortDaily(
     } else if (params.marketTimingStrategy === 'dip_buy_ath_sell') {
       const targetEqWeight = getTargetEquityWeight(params, approxMonthOffset);
       const updated = applyDipBuyAthSell(
-        day.close,
-        day.ath,
-        day.marketDrawdown,
+        triggerClose,
+        triggerAth,
+        triggerDrawdown,
         targetEqWeight,
         equities,
         bonds,
         undeployedCash,
         dipBuyAthSellState,
-        recordDailyTrade,
+        recordDailyTrade
+          ? (type, amt, reason) => recordDailyTrade(type, amt, `${reason}${triggerSuffix}`)
+          : undefined,
       );
       equities = updated.equities;
       bonds = updated.bonds;
@@ -1328,8 +1386,19 @@ export function simulateCohort(
   let tranchesTriggered = 0;
   let reentryMonthsRemaining = 0;
   let reentrySpreadRemaining = 0;
-  let drawdownExitArmed = startPoint.marketDrawdown > getDrawdownExitThreshold(params);
-  let dipBuyAthSellState = createInitialDipBuyAthSellState(startPoint.ath);
+  const nasdaqLookup = options?.nasdaqLookup;
+  const startNdxPt = nasdaqLookup?.monthlyByYm.get(startPoint.ym);
+  const useStartNdxTrigger =
+    params.athTriggerIndex === 'nasdaq' && Boolean(startNdxPt);
+  const startTriggerAth =
+    useStartNdxTrigger && startNdxPt ? startNdxPt.ath : startPoint.ath;
+  const startTriggerDrawdown =
+    useStartNdxTrigger && startNdxPt
+      ? startNdxPt.marketDrawdown
+      : startPoint.marketDrawdown;
+
+  let drawdownExitArmed = startTriggerDrawdown > getDrawdownExitThreshold(params);
+  let dipBuyAthSellState = createInitialDipBuyAthSellState(startTriggerAth);
 
   let survived = true;
   let depletionYear: number | null = null;
@@ -1387,6 +1456,7 @@ export function simulateCohort(
       drawdownExitArmed,
       dipBuyAthSellState,
       params,
+      nasdaqLookup,
       onTrade: transactions
         ? (type, amountNominal, reason) => {
             if (amountNominal <= 0.01) return;
@@ -1479,6 +1549,7 @@ export function runHistoricalGauntlet(
   series: MonthlyPoint[],
   params: SimulationParams,
   dailySeries?: DailyPoint[],
+  nasdaqLookup?: NasdaqLookup,
 ): GauntletSummary {
   const completeCohorts: CohortResult[] = [];
   const partialCohorts: CohortResult[] = [];
@@ -1491,7 +1562,7 @@ export function runHistoricalGauntlet(
     if (seenYears.has(pt.year)) continue;
     seenYears.add(pt.year);
 
-    const result = simulateCohort(series, i, params, dailySeries);
+    const result = simulateCohort(series, i, params, dailySeries, { nasdaqLookup });
     if (result.isPartial) {
       partialCohorts.push(result);
     } else {
@@ -1622,6 +1693,7 @@ export function compareStrategies(
   series: MonthlyPoint[],
   baseParams: SimulationParams,
   dailySeries?: DailyPoint[],
+  nasdaqLookup?: NasdaqLookup,
 ): StrategyComparisonRow[] {
   return STRATEGY_PRESETS.map((preset) => {
     const gauntlet = runHistoricalGauntlet(
@@ -1631,6 +1703,7 @@ export function compareStrategies(
         ...preset.patch,
       },
       dailySeries,
+      nasdaqLookup,
     );
     const drawdowns = gauntlet.completeCohorts
       .map((c) => c.maxRealPortfolioDrawdown)
@@ -1769,13 +1842,16 @@ export function evaluateStrategiesForYear(
   year: number,
   baseParams: SimulationParams,
   dailySeries?: DailyPoint[],
+  nasdaqLookup?: NasdaqLookup,
 ): YearStrategySummary {
   const startIdx = findStartIndexForYear(series, year);
   const startPt = series[startIdx];
   const configs = buildDeploymentCombinationConfigs(baseParams);
 
   const results: YearStrategyResult[] = configs.map((cfg) => {
-    const cohort = simulateCohort(series, startIdx, cfg.params, dailySeries);
+    const cohort = simulateCohort(series, startIdx, cfg.params, dailySeries, {
+      nasdaqLookup,
+    });
     return {
       id: cfg.id,
       label: cfg.label,

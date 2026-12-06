@@ -2,6 +2,7 @@ import rawSimulationConfig from '../../../simulation.config.json';
 import { PROVINCE_CODES } from './canadianTax';
 import type {
   AccountType,
+  AthTriggerIndex,
   CashReserveMode,
   DeploymentStrategy,
   FilingStatus,
@@ -14,6 +15,7 @@ import type {
 } from './types';
 
 const ACCOUNT_TYPES: readonly AccountType[] = ['non_reg', 'tfsa', 'rrsp'] as const;
+const ATH_TRIGGER_INDICES: readonly AthTriggerIndex[] = ['sp500', 'nasdaq'] as const;
 const FILING_STATUSES: readonly FilingStatus[] = ['single', 'couple'] as const;
 
 const REBALANCE_MODES = ['annual', 'threshold', 'none'] as const;
@@ -113,7 +115,9 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
     cppOasStartYear: readFiniteNumber(obj, 'cppOasStartYear'),
 
     equityTargetPct: readFiniteNumber(obj, 'equityTargetPct'),
+    nasdaqEquityPct: readFiniteNumber(obj, 'nasdaqEquityPct'),
     dividendYield: readFiniteNumber(obj, 'dividendYield'),
+    nasdaqDividendYield: readFiniteNumber(obj, 'nasdaqDividendYield'),
     bondYield: readFiniteNumber(obj, 'bondYield'),
     cashYield: readFiniteNumber(obj, 'cashYield'),
     mer: readFiniteNumber(obj, 'mer'),
@@ -145,6 +149,11 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
       obj,
       'marketTimingStrategy',
       MARKET_TIMING_STRATEGIES,
+    ),
+    athTriggerIndex: readEnumValue<AthTriggerIndex>(
+      obj,
+      'athTriggerIndex',
+      ATH_TRIGGER_INDICES,
     ),
     drawdownExitDropPct: readFiniteNumber(obj, 'drawdownExitDropPct'),
     drawdownExitReentryMonths: readFiniteNumber(obj, 'drawdownExitReentryMonths'),

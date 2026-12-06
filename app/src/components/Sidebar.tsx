@@ -29,6 +29,7 @@ import {
 } from '../engine/strategyDocs';
 import type {
   AccountType,
+  AthTriggerIndex,
   CashReserveMode,
   DeploymentStrategy,
   FilingStatus,
@@ -459,21 +460,41 @@ export function Sidebar({
           onChange={(v) => update('equityTargetPct', v)}
         />
 
+        <SliderField
+          label="Equity Index Split (S&P / NASDAQ)"
+          display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.nasdaqEquityPct}
+          onChange={(v) => update('nasdaqEquityPct', v)}
+        />
+
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex gap-2 items-start">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
           <span>
-            <strong>Price-Only Index Caveat:</strong> <code>data/sp500.json</code> (<code>^GSPC</code>) and <code>data/nasdaq.json</code> (<code>^IXIC</code>) are price-only (exclude dividends). Add an annual dividend yield below to model total equity returns.
+            <strong>Price-Only Index Caveat:</strong> <code>data/sp500.json</code> (<code>^GSPC</code>) and <code>data/nasdaq.json</code> (<code>^IXIC</code>) are price-only (exclude dividends). Add an annual dividend yield below to model total equity returns. NASDAQ blend applies from 1971-02 onward.
           </span>
         </div>
 
         <SliderField
-          label="Equity Dividend Yield Add-Back"
+          label="S&P 500 Dividend Yield"
           display={formatPct(params.dividendYield, 2)}
           min={0}
           max={0.05}
           step={0.002}
           value={params.dividendYield}
           onChange={(v) => update('dividendYield', v)}
+        />
+
+        <SliderField
+          label="NASDAQ Dividend Yield"
+          display={formatPct(params.nasdaqDividendYield, 2)}
+          min={0}
+          max={0.05}
+          step={0.002}
+          value={params.nasdaqDividendYield}
+          onChange={(v) => update('nasdaqDividendYield', v)}
         />
         <div className="grid grid-cols-3 gap-2">
           <NumberField
@@ -669,6 +690,29 @@ export function Sidebar({
             </option>
           </select>
         </label>
+
+        <div className="space-y-1">
+          <span className="text-xs text-slate-300 block">ATH Trigger Index</span>
+          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
+            {(['sp500', 'nasdaq'] as AthTriggerIndex[]).map((idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => update('athTriggerIndex', idx)}
+                className={`py-1 rounded-md font-medium transition cursor-pointer ${
+                  params.athTriggerIndex === idx
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {idx === 'sp500' ? 'S&P 500' : 'NASDAQ'}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Index used for ATH Drawdown Exit and Dip Buy → ATH Sell triggers (NASDAQ from 1971-02 onward; S&amp;P 500 fallback earlier).
+          </p>
+        </div>
 
         {params.marketTimingStrategy === 'drawdown_exit' && (
           <div className="space-y-2.5 pt-1">

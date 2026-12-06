@@ -1,4 +1,29 @@
-import type { CrisisPreset, DailyPoint, MonthlyPoint, RawSp500File } from './types';
+import type {
+  CrisisPreset,
+  DailyPoint,
+  MonthlyPoint,
+  NasdaqLookup,
+  RawSp500File,
+} from './types';
+
+export function buildNasdaqLookup(
+  monthly?: MonthlyPoint[] | null,
+  daily?: DailyPoint[] | null,
+): NasdaqLookup {
+  const monthlyByYm = new Map<string, MonthlyPoint>();
+  if (monthly) {
+    for (const pt of monthly) {
+      monthlyByYm.set(pt.ym, pt);
+    }
+  }
+  const dailyByDate = new Map<string, DailyPoint>();
+  if (daily) {
+    for (const pt of daily) {
+      dailyByDate.set(pt.date, pt);
+    }
+  }
+  return { monthlyByYm, dailyByDate };
+}
 
 export const CRISIS_PRESETS: CrisisPreset[] = [
   {
