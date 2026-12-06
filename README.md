@@ -1,4 +1,4 @@
-# Canadian Retirement Runway Simulator
+# Two Talents - A Canadian Retirement Runway Simulator
 
 An interactive retirement backtesting & simulation app powered by [`data/sp500.json`](data/sp500.json) (`^GSPC`, 1927–2026) and [`data/nasdaq.json`](data/nasdaq.json) (`^IXIC`, 1971–2026), managed via `mise`.
 

@@ -130,7 +130,7 @@ export function App() {
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50">
-              Canadian Retirement Runway Simulator
+              Two Talents - A Canadian Retirement Runway Simulator
             </h1>
             <p className="text-xs text-slate-400">
               Backtested on Yahoo Finance ^GSPC ({meta?.startDate} → {meta?.endDate},{' '}
