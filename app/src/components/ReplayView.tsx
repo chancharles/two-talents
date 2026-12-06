@@ -1,7 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Area,
-  AreaChart,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -10,6 +9,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+
+type SeriesKey =
+  | 'cashReserve'
+  | 'undeployedCash'
+  | 'bonds'
+  | 'equities'
+  | 'nonReg'
+  | 'tfsa'
+  | 'rrsp'
+  | 'annualExpense';
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -51,6 +60,21 @@ export function ReplayView({
   selectedStartYm,
   onSelectStartYm,
 }: ReplayViewProps) {
+  const [visibleSeries, setVisibleSeries] = useState<Record<SeriesKey, boolean>>({
+    cashReserve: true,
+    undeployedCash: true,
+    bonds: true,
+    equities: true,
+    nonReg: true,
+    tfsa: true,
+    rrsp: true,
+    annualExpense: true,
+  });
+
+  const toggleSeries = (key: SeriesKey) => {
+    setVisibleSeries((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const startIdx = useMemo(
     () => findIndexByYm(series, selectedStartYm),
     [series, selectedStartYm],
@@ -98,6 +122,10 @@ export function ReplayView({
       cashReserve: number;
       undeployedCash: number;
       total: number;
+      nonReg: number;
+      tfsa: number;
+      rrsp: number;
+      annualExpense: number;
       sp500Close: number;
       sp500DrawdownPct: number;
       nasdaqClose: number | null;
@@ -134,6 +162,12 @@ export function ReplayView({
           realMode ? s.undeployedCashReal : s.undeployedCashNominal,
         ),
         total: Math.round(realMode ? s.totalReal : s.totalNominal),
+        nonReg: Math.round(realMode ? s.nonRegReal : s.nonRegNominal),
+        tfsa: Math.round(realMode ? s.tfsaReal : s.tfsaNominal),
+        rrsp: Math.round(realMode ? s.rrspReal : s.rrspNominal),
+        annualExpense: Math.round(
+          realMode ? s.annualExpenseReal : s.annualExpenseNominal,
+        ),
         sp500Close: s.sp500Close,
         sp500DrawdownPct: Number((s.sp500Drawdown * 100).toFixed(1)),
         nasdaqClose: ndxPt ? ndxPt.close : null,
@@ -303,14 +337,69 @@ export function ReplayView({
           </span>
         </div>
 
-        <div className="h-72 w-full">
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              { key: 'cashReserve', label: '5-Yr Cash Reserve', color: '#38bdf8' },
+              { key: 'undeployedCash', label: 'Undeployed Cash', color: '#a78bfa' },
+              { key: 'bonds', label: 'Fixed Income / Bonds', color: '#fbbf24' },
+              {
+                key: 'equities',
+                label:
+                  params.nasdaqEquityPct > 0
+                    ? `Equities (${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX)`
+                    : 'Equities (S&P 500 TR Proxy)',
+                color: '#34d399',
+              },
+              { key: 'nonReg', label: 'Non-Reg Balance', color: '#f472b6' },
+              { key: 'tfsa', label: 'TFSA Balance', color: '#2dd4bf' },
+              { key: 'rrsp', label: 'RRSP Balance', color: '#fb923c' },
+              { key: 'annualExpense', label: 'Annual Expense', color: '#f8fafc', dashed: true },
+            ] as { key: SeriesKey; label: string; color: string; dashed?: boolean }[]
+          ).map(({ key, label, color, dashed }) => {
+            const active = visibleSeries[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => toggleSeries(key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all ${
+                  active
+                    ? 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-slate-500'
+                    : 'bg-slate-900/40 border-slate-800/60 text-slate-500 opacity-50 line-through hover:opacity-75'
+                }`}
+              >
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: dashed ? 'transparent' : color,
+                    border: dashed ? `2px dashed ${color}` : undefined,
+                  }}
+                />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="h-80 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} syncId="replaySync">
+            <ComposedChart data={chartData} syncId="replaySync">
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis dataKey="ym" stroke="#94a3b8" fontSize={11} minTickGap={30} />
               <YAxis
+                yAxisId="left"
                 stroke="#94a3b8"
                 fontSize={11}
+                tickFormatter={(v: number) => formatCad(v, true)}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                stroke={visibleSeries.annualExpense ? '#e2e8f0' : 'transparent'}
+                tick={visibleSeries.annualExpense ? { fill: '#e2e8f0', fontSize: 11 } : false}
+                tickLine={visibleSeries.annualExpense}
+                axisLine={visibleSeries.annualExpense}
                 tickFormatter={(v: number) => formatCad(v, true)}
               />
               <Tooltip
@@ -324,33 +413,49 @@ export function ReplayView({
                 formatter={(val: number, name: string) => [formatCad(val), name]}
               />
               <Area
+                yAxisId="left"
                 type="monotone"
                 dataKey="cashReserve"
                 stackId="1"
                 name="5-Yr Cash Reserve"
                 stroke="#38bdf8"
+                strokeOpacity={visibleSeries.cashReserve ? 1 : 0}
                 fill="#0284c7"
-                fillOpacity={0.55}
+                fillOpacity={visibleSeries.cashReserve ? 0.35 : 0}
+                activeDot={visibleSeries.cashReserve ? { r: 4 } : false}
+                tooltipType={visibleSeries.cashReserve ? undefined : 'none'}
+                isAnimationActive={false}
               />
               <Area
+                yAxisId="left"
                 type="monotone"
                 dataKey="undeployedCash"
                 stackId="1"
                 name="Undeployed / Out-of-Market Cash"
                 stroke="#a78bfa"
+                strokeOpacity={visibleSeries.undeployedCash ? 1 : 0}
                 fill="#7c3aed"
-                fillOpacity={0.45}
+                fillOpacity={visibleSeries.undeployedCash ? 0.3 : 0}
+                activeDot={visibleSeries.undeployedCash ? { r: 4 } : false}
+                tooltipType={visibleSeries.undeployedCash ? undefined : 'none'}
+                isAnimationActive={false}
               />
               <Area
+                yAxisId="left"
                 type="monotone"
                 dataKey="bonds"
                 stackId="1"
                 name="Fixed Income / Bonds"
                 stroke="#fbbf24"
+                strokeOpacity={visibleSeries.bonds ? 1 : 0}
                 fill="#d97706"
-                fillOpacity={0.45}
+                fillOpacity={visibleSeries.bonds ? 0.3 : 0}
+                activeDot={visibleSeries.bonds ? { r: 4 } : false}
+                tooltipType={visibleSeries.bonds ? undefined : 'none'}
+                isAnimationActive={false}
               />
               <Area
+                yAxisId="left"
                 type="monotone"
                 dataKey="equities"
                 stackId="1"
@@ -360,10 +465,67 @@ export function ReplayView({
                     : 'Equities (S&P 500 TR Proxy)'
                 }
                 stroke="#34d399"
+                strokeOpacity={visibleSeries.equities ? 1 : 0}
                 fill="#059669"
-                fillOpacity={0.55}
+                fillOpacity={visibleSeries.equities ? 0.35 : 0}
+                activeDot={visibleSeries.equities ? { r: 4 } : false}
+                tooltipType={visibleSeries.equities ? undefined : 'none'}
+                isAnimationActive={false}
               />
-            </AreaChart>
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="nonReg"
+                name="Non-Reg Balance"
+                stroke="#f472b6"
+                strokeOpacity={visibleSeries.nonReg ? 1 : 0}
+                dot={false}
+                activeDot={visibleSeries.nonReg ? { r: 4 } : false}
+                strokeWidth={2}
+                tooltipType={visibleSeries.nonReg ? undefined : 'none'}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="tfsa"
+                name="TFSA Balance"
+                stroke="#2dd4bf"
+                strokeOpacity={visibleSeries.tfsa ? 1 : 0}
+                dot={false}
+                activeDot={visibleSeries.tfsa ? { r: 4 } : false}
+                strokeWidth={2}
+                tooltipType={visibleSeries.tfsa ? undefined : 'none'}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="rrsp"
+                name="RRSP Balance"
+                stroke="#fb923c"
+                strokeOpacity={visibleSeries.rrsp ? 1 : 0}
+                dot={false}
+                activeDot={visibleSeries.rrsp ? { r: 4 } : false}
+                strokeWidth={2}
+                tooltipType={visibleSeries.rrsp ? undefined : 'none'}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="annualExpense"
+                name="Annual Expense"
+                stroke="#f8fafc"
+                strokeOpacity={visibleSeries.annualExpense ? 1 : 0}
+                strokeDasharray="4 3"
+                dot={false}
+                activeDot={visibleSeries.annualExpense ? { r: 4 } : false}
+                strokeWidth={1.75}
+                tooltipType={visibleSeries.annualExpense ? undefined : 'none'}
+                isAnimationActive={false}
+              />
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
 
@@ -491,11 +653,35 @@ export function ReplayView({
 
       {/* Synchronized Drawdown & Spending Chart */}
       <section className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <TrendingDown className="w-4 h-4 text-rose-400" />
-          <h4 className="text-sm font-semibold text-slate-100">
-            Synchronized S&amp;P 500 &amp; NASDAQ Drawdown (%) &amp; Annualized Spending Rate
-          </h4>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <TrendingDown className="w-4 h-4 text-rose-400" />
+            <h4 className="text-sm font-semibold text-slate-100">
+              Synchronized S&amp;P 500 &amp; NASDAQ Drawdown (%) &amp; Annualized Spending Rate
+            </h4>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            <span className="font-medium text-slate-300">Drawdown</span> measures how far an index
+            has fallen from its prior all-time high (ATH): <span className="text-slate-300">0%</span>{' '}
+            means at a record peak, while <span className="text-slate-300">-30%</span> means 30%
+            below its previous peak. This chart is synchronized with the Portfolio Balance graph
+            above so you can see how market drops align with spending adjustments and buy/sell
+            triggers.
+          </p>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 pt-0.5">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-500" />
+              S&amp;P 500 Drawdown (Left Axis)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-purple-400" />
+              NASDAQ Drawdown (Left Axis)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-sky-400" />
+              Annualized Withdrawal (Right Axis)
+            </span>
+          </div>
         </div>
 
         <div className="h-56 w-full">

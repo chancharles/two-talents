@@ -773,6 +773,11 @@ describe('S&P 500 Simulation Engine', () => {
 
     // TFSA first pays 0% tax on $84k -> $216k remaining
     expect(tfsaFirst.endingTotalNominal).toBeCloseTo(216_000, 1);
+    const tfsaLast = tfsaFirst.snapshots[tfsaFirst.snapshots.length - 1];
+    expect(tfsaLast.tfsaNominal).toBeCloseTo(16_000, 1);
+    expect(tfsaLast.nonRegNominal).toBeCloseTo(100_000, 1);
+    expect(tfsaLast.rrspNominal).toBeCloseTo(100_000, 1);
+    expect(tfsaLast.annualExpenseNominal).toBeCloseTo(84_000, 1);
     // Non-Reg first (50% cap gains on 80% gain = 40% inclusion) beats RRSP first (100% inclusion)
     expect(tfsaFirst.endingTotalNominal).toBeGreaterThan(nonRegFirst.endingTotalNominal);
     expect(nonRegFirst.endingTotalNominal).toBeGreaterThan(rrspFirstSingle.endingTotalNominal);
