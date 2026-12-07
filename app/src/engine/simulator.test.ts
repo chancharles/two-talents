@@ -1035,11 +1035,16 @@ describe('S&P 500 Simulation Engine', () => {
     expect(entries[10].marketTimingStrategy).toBe('dip_buy_ath_sell');
     expect(entries[10].patch.equityTargetPct).toBe(0.72);
 
-    // Post-1971 grid entries sweep across S&P / NASDAQ equity index splits
+    // Post-1971 grid entries sweep across S&P / NASDAQ equity index splits and Rebalance modes
     const splits = new Set(entries.map((e) => e.patch.nasdaqEquityPct).filter((v) => v !== undefined));
     expect(splits.has(0)).toBe(true);
     expect(splits.has(0.5)).toBe(true);
     expect(splits.has(1)).toBe(true);
+
+    const rebModes = new Set(entries.map((e) => e.patch.rebalanceMode).filter((v) => v !== undefined));
+    expect(rebModes.has('annual')).toBe(true);
+    expect(rebModes.has('threshold')).toBe(true);
+    expect(rebModes.has('none')).toBe(true);
 
     // Pre-1971 years skip NASDAQ trigger index duplicates
     const pre1971Entries = buildDeploymentGridEntries(customParams, 1966);

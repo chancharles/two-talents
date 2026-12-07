@@ -734,7 +734,7 @@ export function Sidebar({
       {/* 3. Asset Allocation & Return Assumptions */}
       <CollapsibleSection
         title="Allocation & Return Modeling"
-        badge={`Cash ${(params.cashYield * 100).toFixed(1)}% · ${params.rebalanceMode}`}
+        badge={`Cash ${(params.cashYield * 100).toFixed(1)}% · MER ${(params.mer * 100).toFixed(2)}%`}
         isOpen={openSections.allocation}
         onToggle={() => toggleSection('allocation')}
       >
@@ -791,30 +791,6 @@ export function Sidebar({
             Annual Management Expense Ratio deducted continuously (<code className="text-slate-200">MER / 12</code> per month) from the Equity sleeve.
           </div>
         </div>
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">Rebalance</span>
-          <select
-            value={params.rebalanceMode}
-            onChange={(e) =>
-              update('rebalanceMode', e.target.value as RebalanceMode)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="annual">Annual</option>
-            <option value="threshold">5% Drift Band</option>
-            <option value="none">None</option>
-          </select>
-        </label>
-
-        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1">
-          <div className="font-semibold text-amber-300">
-            Rebalance ({activeRebalanceDoc.title}):
-          </div>
-          <p className="text-slate-300 leading-relaxed">
-            {activeRebalanceDoc.summary}
-          </p>
-        </div>
       </CollapsibleSection>
         </div>
       </CollapsibleSection>
@@ -827,7 +803,7 @@ export function Sidebar({
         onToggle={() => toggleSection('deployment')}
       >
         <SliderField
-          label="Target Equity Allocation (Equity / Cash)"
+          label="Target Equity Allocation"
           display={`${Math.round(params.equityTargetPct * 100)}% Eq / ${Math.round((1 - params.equityTargetPct) * 100)}% Cash`}
           min={0}
           max={1}
@@ -837,7 +813,7 @@ export function Sidebar({
         />
 
         <SliderField
-          label="Equity Index Split (S&P / NASDAQ)"
+          label="Equity Index Split"
           display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
           min={0}
           max={1}
@@ -845,6 +821,38 @@ export function Sidebar({
           value={params.nasdaqEquityPct}
           onChange={(v) => update('nasdaqEquityPct', v)}
         />
+
+        <div className="space-y-1">
+          <label className="block space-y-1">
+            <span className="text-xs text-slate-300">Rebalance</span>
+            <select
+              value={params.rebalanceMode}
+              disabled={params.equityTargetPct >= 1}
+              onChange={(e) =>
+                update('rebalanceMode', e.target.value as RebalanceMode)
+              }
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <option value="annual">Annual</option>
+              <option value="threshold">5% Drift Band</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+          {params.equityTargetPct >= 1 ? (
+            <p className="text-[11px] text-amber-300/90 leading-snug">
+              Disabled at 100% Equity (no cash sleeve to rebalance).
+            </p>
+          ) : (
+            <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1">
+              <div className="font-semibold text-amber-300">
+                Rebalance ({activeRebalanceDoc.title}):
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                {activeRebalanceDoc.summary}
+              </p>
+            </div>
+          )}
+        </div>
 
         <label className="block space-y-1">
           <span className="text-xs text-slate-300">Capital Deployment</span>
