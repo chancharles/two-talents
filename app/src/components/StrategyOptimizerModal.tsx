@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   Play,
+  RotateCcw,
   ShieldCheck,
+  Sparkles,
+  Square,
   Trophy,
   X,
 } from 'lucide-react';
 import {
+  buildDeploymentGridEntries,
+  evaluateGridEntry,
   evaluateStrategiesForYear,
   getAvailableStartYears,
+  sortDepletedResults,
+  sortSurvivingResults,
 } from '../engine/simulator';
 import type {
   DailyPoint,
@@ -82,7 +90,7 @@ export function StrategyOptimizerModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  const summary = useMemo(() => {
+  const baselineSummary = useMemo(() => {
     if (!open) return null;
     return evaluateStrategiesForYear(
       series,
@@ -93,7 +101,175 @@ export function StrategyOptimizerModal({
     );
   }, [open, series, selectedYear, params, dailySeries, nasdaqLookup]);
 
-  if (!open || !summary) return null;
+  const gridEntries = useMemo(() => {
+    if (!open) return [];
+    return buildDeploymentGridEntries(params, selectedYear);
+  }, [open, params, selectedYear]);
+
+  type GridRunState = {
+    status: 'idle' | 'running' | 'stopped' | 'done';
+    evaluated: number;
+    total: number;
+    survivedCount: number;
+    elapsedMs: number;
+    survivingTop: YearStrategyResult[];
+    depletedTop: YearStrategyResult[];
+  };
+
+  const [gridState, setGridState] = useState<GridRunState>({
+    status: 'idle',
+    evaluated: 0,
+    total: 0,
+    survivedCount: 0,
+    elapsedMs: 0,
+    survivingTop: [],
+    depletedTop: [],
+  });
+
+  const abortRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+
+  const stopGridSearch = useCallback(() => {
+    abortRef.current = true;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setGridState((prev) =>
+      prev.status === 'running' ? { ...prev, status: 'stopped' } : prev,
+    );
+  }, []);
+
+  const resetToBaseline = useCallback(() => {
+    abortRef.current = true;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setGridState({
+      status: 'idle',
+      evaluated: 0,
+      total: 0,
+      survivedCount: 0,
+      elapsedMs: 0,
+      survivingTop: [],
+      depletedTop: [],
+    });
+  }, []);
+
+  useEffect(() => {
+    resetToBaseline();
+  }, [open, selectedYear, params, resetToBaseline]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current = true;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const startGridSearch = () => {
+    if (gridEntries.length === 0) return;
+    abortRef.current = false;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    const total = gridEntries.length;
+    const startTime = performance.now();
+    let idx = 0;
+    let survivedCount = 0;
+    let survivingTop: YearStrategyResult[] = [];
+    let depletedTop: YearStrategyResult[] = [];
+    let lastUiUpdate = 0;
+
+    setGridState({
+      status: 'running',
+      evaluated: 0,
+      total,
+      survivedCount: 0,
+      elapsedMs: 0,
+      survivingTop: [],
+      depletedTop: [],
+    });
+
+    const stepChunk = () => {
+      if (abortRef.current) return;
+      const chunkStart = performance.now();
+      let foundNewBest = false;
+
+      while (idx < total && performance.now() - chunkStart < 25) {
+        const res = evaluateGridEntry(
+          series,
+          selectedYear,
+          params,
+          gridEntries[idx],
+          dailySeries,
+          nasdaqLookup,
+        );
+        idx += 1;
+
+        if (res.survived) {
+          survivedCount += 1;
+          const prevBestId = survivingTop[0]?.id;
+          survivingTop.push(res);
+          survivingTop.sort(sortSurvivingResults);
+          if (survivingTop.length > 25) {
+            survivingTop.length = 25;
+          }
+          if (survivingTop[0]?.id !== prevBestId) {
+            foundNewBest = true;
+          }
+        } else {
+          depletedTop.push(res);
+          depletedTop.sort(sortDepletedResults);
+          if (depletedTop.length > 10) {
+            depletedTop.length = 10;
+          }
+        }
+      }
+
+      const now = performance.now();
+      const finished = idx >= total;
+      if (finished || foundNewBest || now - lastUiUpdate >= 100) {
+        lastUiUpdate = now;
+        setGridState({
+          status: finished ? 'done' : 'running',
+          evaluated: idx,
+          total,
+          survivedCount,
+          elapsedMs: now - startTime,
+          survivingTop: [...survivingTop],
+          depletedTop: [...depletedTop],
+        });
+      }
+
+      if (!finished && !abortRef.current) {
+        timerRef.current = window.setTimeout(stepChunk, 0);
+      } else {
+        timerRef.current = null;
+      }
+    };
+
+    timerRef.current = window.setTimeout(stepChunk, 0);
+  };
+
+  if (!open || !baselineSummary) return null;
+
+  const isGridActive = gridState.status !== 'idle';
+  const summary = isGridActive
+    ? {
+        ...baselineSummary,
+        totalCount: gridState.evaluated,
+        survivedCount: gridState.survivedCount,
+        bestStrategy: gridState.survivingTop[0] ?? null,
+        surviving: gridState.survivingTop,
+        depleted: gridState.depletedTop,
+      }
+    : baselineSummary;
 
   const yearIndex = availableYears.indexOf(selectedYear);
   const canGoPrev = yearIndex > 0;
@@ -103,10 +279,11 @@ export function StrategyOptimizerModal({
   const formatEndingWealth = (r: YearStrategyResult) =>
     formatCad(realMode ? r.endingTotalReal : r.endingTotalNominal, true);
 
-  const applyPatch = (r: YearStrategyResult): Partial<SimulationParams> => ({
-    deploymentStrategy: r.deploymentStrategy,
-    marketTimingStrategy: r.marketTimingStrategy,
-  });
+  const applyPatch = (r: YearStrategyResult): Partial<SimulationParams> =>
+    r.paramsPatch ?? {
+      deploymentStrategy: r.deploymentStrategy,
+      marketTimingStrategy: r.marketTimingStrategy,
+    };
 
   return (
     <div
@@ -226,6 +403,109 @@ export function StrategyOptimizerModal({
               </span>
             </div>
           )}
+
+          {/* Brute-Force Grid Search Bar */}
+          <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-300">
+                <span className="font-semibold text-violet-300">
+                  Grid Search All Deployment Sliders
+                </span>
+                <span className="text-slate-400 ml-1.5">
+                  ({gridEntries.length.toLocaleString()} combinations — starts with your current sliders first
+                  {params.simulationGranularity === 'daily'
+                    ? '; daily mode may take ~15–30s'
+                    : ''}
+                  )
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {gridState.status === 'running' ? (
+                  <button
+                    type="button"
+                    onClick={stopGridSearch}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    Stop &amp; Keep Best
+                  </button>
+                ) : (
+                  <>
+                    {isGridActive && (
+                      <button
+                        type="button"
+                        onClick={resetToBaseline}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Current Sliders Only
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={startGridSearch}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {isGridActive ? 'Re-Run Grid Search' : 'Run Grid Search'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {isGridActive && (() => {
+              const pct =
+                gridState.total > 0
+                  ? Math.round((gridState.evaluated / gridState.total) * 100)
+                  : 0;
+              const elapsedSec = (gridState.elapsedMs / 1000).toFixed(1);
+              const etaSec =
+                gridState.status === 'running' &&
+                gridState.evaluated > 0 &&
+                gridState.elapsedMs > 200
+                  ? (
+                      ((gridState.elapsedMs / gridState.evaluated) *
+                        (gridState.total - gridState.evaluated)) /
+                      1000
+                    ).toFixed(0)
+                  : null;
+              return (
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5 space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 text-slate-200 font-medium">
+                      {gridState.status === 'running' && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
+                      )}
+                      <span>
+                        {gridState.status === 'running'
+                          ? `Searching… ${gridState.evaluated.toLocaleString()} / ${gridState.total.toLocaleString()} (${pct}%)`
+                          : gridState.status === 'stopped'
+                            ? `Stopped at ${gridState.evaluated.toLocaleString()} / ${gridState.total.toLocaleString()} (${pct}%) — showing best found so far`
+                            : `Completed ${gridState.evaluated.toLocaleString()} combinations`}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      Elapsed: {elapsedSec}s
+                      {etaSec !== null ? ` · Est. remaining: ~${etaSec}s` : ''}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        gridState.status === 'stopped'
+                          ? 'bg-amber-500'
+                          : gridState.status === 'done'
+                            ? 'bg-emerald-500'
+                            : 'bg-violet-500'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </div>
 
         {/* Winner / Outcome Banner */}
@@ -297,6 +577,13 @@ export function StrategyOptimizerModal({
               </div>
             </div>
           </div>
+        ) : gridState.status === 'running' && gridState.evaluated === 0 ? (
+          <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-4 flex items-center gap-3 text-xs text-violet-200">
+            <Loader2 className="w-4 h-4 animate-spin text-violet-400 shrink-0" />
+            <span>
+              Running grid search — evaluating your current slider baseline first…
+            </span>
+          </div>
         ) : (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -310,7 +597,8 @@ export function StrategyOptimizerModal({
             </div>
             <p className="text-xs text-rose-200/90">
               All {summary.totalCount} deployment and market-timing combinations depleted before the {params.horizonYears}-year horizon under your current spending and withdrawal settings.
-              {summary.depleted[0]?.depletionYear !== null &&
+              {summary.depleted[0] &&
+                summary.depleted[0].depletionYear !== null &&
                 ` Longest-lasting strategy (${summary.depleted[0].label}) depleted in Year ${summary.depleted[0].depletionYear}.`}
             </p>
           </div>
@@ -320,7 +608,10 @@ export function StrategyOptimizerModal({
         {summary.surviving.length > 0 && (
           <div className="space-y-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Surviving Strategies ({summary.surviving.length} / {summary.totalCount}) — Ranked by Resulting Wealth ({realMode ? 'Real' : 'Nominal'})
+              {isGridActive
+                ? `Top ${summary.surviving.length} Surviving Strategies (of ${summary.survivedCount.toLocaleString()} survived / ${summary.totalCount.toLocaleString()} evaluated)`
+                : `Surviving Strategies (${summary.surviving.length} / ${summary.totalCount})`}{' '}
+              — Ranked by Resulting Wealth ({realMode ? 'Real' : 'Nominal'})
             </h3>
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-xs text-left">

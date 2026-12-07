@@ -14,8 +14,10 @@ import {
 } from './canadianTax';
 import {
   buildDeploymentCombinationConfigs,
+  buildDeploymentGridEntries,
   compareStrategies,
   DEFAULT_PARAMS,
+  evaluateGridEntry,
   evaluateStrategiesForYear,
   getAvailableStartYears,
   isCashStartStrategy,
@@ -1012,5 +1014,34 @@ describe('S&P 500 Simulation Engine', () => {
     expect(waitTxs[0].detail).toContain('2007-10-09');
     expect(waitTxs[1].type).toBe('buy');
     expect(waitTxs[1].reason).toContain('Re-Entry');
+  });
+
+  it('buildDeploymentGridEntries evaluates current sliders first, deduplicates, and evaluates grid entries with paramsPatch', () => {
+    const customParams: SimulationParams = {
+      ...TEST_PARAMS,
+      equityTargetPct: 0.72,
+      day1EquityPct: 0.35,
+      dcaMonths: 18,
+      drawdownExitDropPct: 0.12,
+      drawdownExitReentryMonths: 7,
+      drawdownExitSpreadMonths: 2,
+    };
+
+    const entries = buildDeploymentGridEntries(customParams, 2000);
+    expect(entries.length).toBeGreaterThan(1000);
+    // First 11 entries must match the current slider baseline
+    expect(entries[0].patch.equityTargetPct).toBe(0.72);
+    expect(entries[0].patch.drawdownExitDropPct).toBe(0.12);
+    expect(entries[10].marketTimingStrategy).toBe('dip_buy_ath_sell');
+    expect(entries[10].patch.equityTargetPct).toBe(0.72);
+
+    // Pre-1971 years skip NASDAQ trigger index duplicates
+    const pre1971Entries = buildDeploymentGridEntries(customParams, 1966);
+    expect(pre1971Entries.length).toBeLessThan(entries.length);
+
+    // evaluateGridEntry returns a valid YearStrategyResult with paramsPatch attached
+    const sample = evaluateGridEntry(series, 2000, customParams, entries[0]);
+    expect(sample.paramsPatch).toEqual(entries[0].patch);
+    expect(sample.yearsSimulated).toBeGreaterThan(0);
   });
 });

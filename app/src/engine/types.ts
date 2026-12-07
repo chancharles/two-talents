@@ -266,6 +266,7 @@ export interface YearStrategyResult {
   minTotalReal: number;
   maxRealPortfolioDrawdown: number;
   longestUnderwaterMonths: number;
+  paramsPatch?: Partial<SimulationParams>;
 }
 
 export interface YearStrategySummary {
