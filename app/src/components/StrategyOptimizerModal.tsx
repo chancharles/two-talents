@@ -610,8 +610,7 @@ export function StrategyOptimizerModal({
                       rp.simulationGranularity !== params.simulationGranularity ||
                       rp.withdrawalStrategy !== params.withdrawalStrategy ||
                       rp.cashReserveMode !== params.cashReserveMode ||
-                      rp.currentEquityPct !== params.currentEquityPct ||
-                      rp.nasdaqEquityPct !== params.nasdaqEquityPct;
+                      rp.currentEquityPct !== params.currentEquityPct;
                     return (
                       <div className="pt-1 border-t border-slate-800/70 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1.5">
                         <span>
@@ -621,7 +620,6 @@ export function StrategyOptimizerModal({
                           {formatCad(rpTotal, true)} wealth · {formatCad(rp.annualSpendingCad, true)}/yr · {rp.horizonYears}y ·{' '}
                           {rp.simulationGranularity} · {rp.withdrawalStrategy} ·{' '}
                           {Math.round(rp.currentEquityPct * 100)}% current eq ·{' '}
-                          {Math.round((1 - rp.nasdaqEquityPct) * 100)}/{Math.round(rp.nasdaqEquityPct * 100)} S&amp;P/NDX ·{' '}
                           {rp.province} {rp.filingStatus}
                         </span>
                         {settingsChanged && (

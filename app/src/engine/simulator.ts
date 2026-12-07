@@ -2244,6 +2244,13 @@ export interface GridSearchEntry {
 function formatGridEntryLabel(p: SimulationParams): string {
   const eqPct = Math.round(p.equityTargetPct * 100);
   const day1Pct = Math.round(p.day1EquityPct * 100);
+  const ndxPct = Math.round(p.nasdaqEquityPct * 100);
+  const splitTag =
+    ndxPct === 0
+      ? ''
+      : ndxPct === 100
+        ? ' [100% NDX]'
+        : ` [${100 - ndxPct}/${ndxPct} S&P/NDX]`;
 
   let depLabel: string;
   switch (p.deploymentStrategy) {
@@ -2265,20 +2272,21 @@ function formatGridEntryLabel(p: SimulationParams): string {
   }
 
   if (p.marketTimingStrategy === 'buy_and_hold') {
-    return `${depLabel} + Buy & Hold`;
+    const showSplit = !(p.deploymentStrategy === 'all_cash' && p.currentEquityPct <= 0);
+    return `${depLabel}${showSplit ? splitTag : ''} + Buy & Hold`;
   }
 
   const idx = p.athTriggerIndex === 'nasdaq' ? 'NDX' : 'S&P';
   const ref = p.drawdownReference === 'local_peak' ? 'Peak' : 'ATH';
 
   if (p.marketTimingStrategy === 'dip_buy_ath_sell') {
-    return `Dip Buy (-15/-30/-40%) → ${ref} Sell (${eqPct}% Eq, ${idx})`;
+    return `Dip Buy (-15/-30/-40%) → ${ref} Sell (${eqPct}% Eq${splitTag}, ${idx})`;
   }
 
   const dropPct = Math.round(p.drawdownExitDropPct * 100);
   const spreadPart =
     p.drawdownExitSpreadMonths > 1 ? `/${p.drawdownExitSpreadMonths}m` : '';
-  return `${depLabel} + Sell -${dropPct}% ${ref} (${p.drawdownExitReentryMonths}m${spreadPart}, ${idx})`;
+  return `${depLabel}${splitTag} + Sell -${dropPct}% ${ref} (${p.drawdownExitReentryMonths}m${spreadPart}, ${idx})`;
 }
 
 export function buildDeploymentGridEntries(
@@ -2300,6 +2308,9 @@ export function buildDeploymentGridEntries(
     }
     if (dep !== 'all_cash' || timing !== 'buy_and_hold') {
       parts.push(`eq:${Math.round(merged.equityTargetPct * 100)}`);
+    }
+    if (!(dep === 'all_cash' && timing === 'buy_and_hold' && merged.currentEquityPct <= 0)) {
+      parts.push(`ndx:${Math.round(merged.nasdaqEquityPct * 100)}`);
     }
     if (
       timing !== 'dip_buy_ath_sell' &&
@@ -2343,6 +2354,7 @@ export function buildDeploymentGridEntries(
       deploymentStrategy: cfg.deploymentStrategy,
       marketTimingStrategy: cfg.marketTimingStrategy,
       equityTargetPct: baseParams.equityTargetPct,
+      nasdaqEquityPct: baseParams.nasdaqEquityPct,
       day1EquityPct: baseParams.day1EquityPct,
       dcaMonths: baseParams.dcaMonths,
       glidepathYears: baseParams.glidepathYears,
@@ -2358,29 +2370,40 @@ export function buildDeploymentGridEntries(
   const allEquityTargets = Array.from({ length: 21 }, (_, i) => Number((i * 0.05).toFixed(2)));
   const athIndices: AthTriggerIndex[] = year >= 1971 ? ['sp500', 'nasdaq'] : ['sp500'];
   const peakRefs: DrawdownReference[] = ['ath', 'local_peak'];
+  const p2Splits = year >= 1971 ? [0, 0.25, 0.5, 0.75, 1.0] : [0];
+  const p34Splits = year >= 1971 ? [0, 0.5, 1.0] : [0];
 
   // Phase 2: Buy & Hold + Dip Buy -> ATH Sell across all relevant sliders
   for (const equityTargetPct of allEquityTargets) {
+    for (const nasdaqEquityPct of p2Splits) {
+      addEntry({
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'buy_and_hold',
+        equityTargetPct,
+        nasdaqEquityPct,
+      });
+    }
+  }
+  for (const nasdaqEquityPct of p2Splits) {
     addEntry({
-      deploymentStrategy: 'lump_sum',
+      deploymentStrategy: 'all_cash',
       marketTimingStrategy: 'buy_and_hold',
-      equityTargetPct,
+      nasdaqEquityPct,
     });
   }
-  addEntry({
-    deploymentStrategy: 'all_cash',
-    marketTimingStrategy: 'buy_and_hold',
-  });
   for (const equityTargetPct of allEquityTargets) {
-    for (const athTriggerIndex of athIndices) {
-      for (const drawdownReference of peakRefs) {
-        addEntry({
-          deploymentStrategy: 'lump_sum',
-          marketTimingStrategy: 'dip_buy_ath_sell',
-          equityTargetPct,
-          athTriggerIndex,
-          drawdownReference,
-        });
+    for (const nasdaqEquityPct of p2Splits) {
+      for (const athTriggerIndex of athIndices) {
+        for (const drawdownReference of peakRefs) {
+          addEntry({
+            deploymentStrategy: 'lump_sum',
+            marketTimingStrategy: 'dip_buy_ath_sell',
+            equityTargetPct,
+            nasdaqEquityPct,
+            athTriggerIndex,
+            drawdownReference,
+          });
+        }
       }
     }
   }
@@ -2390,15 +2413,18 @@ export function buildDeploymentGridEntries(
   const dcaWindowOptions = [6, 12, 24, 36, 48];
   for (const dep of ['dca', 'drawdown_tranches'] as const) {
     for (const equityTargetPct of dcaEqTargets) {
-      for (const day1EquityPct of day1Options) {
-        for (const dcaMonths of dcaWindowOptions) {
-          addEntry({
-            deploymentStrategy: dep,
-            marketTimingStrategy: 'buy_and_hold',
-            equityTargetPct,
-            day1EquityPct,
-            dcaMonths,
-          });
+      for (const nasdaqEquityPct of p34Splits) {
+        for (const day1EquityPct of day1Options) {
+          for (const dcaMonths of dcaWindowOptions) {
+            addEntry({
+              deploymentStrategy: dep,
+              marketTimingStrategy: 'buy_and_hold',
+              equityTargetPct,
+              nasdaqEquityPct,
+              day1EquityPct,
+              dcaMonths,
+            });
+          }
         }
       }
     }
@@ -2407,17 +2433,20 @@ export function buildDeploymentGridEntries(
   const glideYearsOptions = [3, 5, 10, 15, 20];
   const glideStepsOptions = [1, 3, 6, 12];
   for (const equityTargetPct of dcaEqTargets) {
-    for (const day1EquityPct of day1Options) {
-      for (const glidepathYears of glideYearsOptions) {
-        for (const glidepathStepMonths of glideStepsOptions) {
-          addEntry({
-            deploymentStrategy: 'glidepath',
-            marketTimingStrategy: 'buy_and_hold',
-            equityTargetPct,
-            day1EquityPct,
-            glidepathYears,
-            glidepathStepMonths,
-          });
+    for (const nasdaqEquityPct of p34Splits) {
+      for (const day1EquityPct of day1Options) {
+        for (const glidepathYears of glideYearsOptions) {
+          for (const glidepathStepMonths of glideStepsOptions) {
+            addEntry({
+              deploymentStrategy: 'glidepath',
+              marketTimingStrategy: 'buy_and_hold',
+              equityTargetPct,
+              nasdaqEquityPct,
+              day1EquityPct,
+              glidepathYears,
+              glidepathStepMonths,
+            });
+          }
         }
       }
     }
@@ -2430,21 +2459,24 @@ export function buildDeploymentGridEntries(
   const exitSpreads = [1, 3, 6, 12];
   for (const dep of ['lump_sum', 'all_cash'] as const) {
     for (const equityTargetPct of exitEqTargets) {
-      for (const drawdownExitDropPct of exitDrops) {
-        for (const drawdownExitReentryMonths of exitWaits) {
-          for (const drawdownExitSpreadMonths of exitSpreads) {
-            for (const athTriggerIndex of athIndices) {
-              for (const drawdownReference of peakRefs) {
-                addEntry({
-                  deploymentStrategy: dep,
-                  marketTimingStrategy: 'drawdown_exit',
-                  equityTargetPct,
-                  drawdownExitDropPct,
-                  drawdownExitReentryMonths,
-                  drawdownExitSpreadMonths,
-                  athTriggerIndex,
-                  drawdownReference,
-                });
+      for (const nasdaqEquityPct of p34Splits) {
+        for (const drawdownExitDropPct of exitDrops) {
+          for (const drawdownExitReentryMonths of exitWaits) {
+            for (const drawdownExitSpreadMonths of exitSpreads) {
+              for (const athTriggerIndex of athIndices) {
+                for (const drawdownReference of peakRefs) {
+                  addEntry({
+                    deploymentStrategy: dep,
+                    marketTimingStrategy: 'drawdown_exit',
+                    equityTargetPct,
+                    nasdaqEquityPct,
+                    drawdownExitDropPct,
+                    drawdownExitReentryMonths,
+                    drawdownExitSpreadMonths,
+                    athTriggerIndex,
+                    drawdownReference,
+                  });
+                }
               }
             }
           }
@@ -2457,29 +2489,32 @@ export function buildDeploymentGridEntries(
   const p4EqTargets = [0.4, 0.6, 0.8, 1.0];
   const p4Day1Options = [0, 0.4, 0.8];
   const p4Drops = [0.1, 0.2, 0.3];
-  const p4Waits = [3, 6, 12, 24];
-  const p4Spreads = [1, 6, 12];
+  const p4Waits = [3, 6, 12];
+  const p4Spreads = [1, 6];
   for (const dep of ['dca', 'drawdown_tranches'] as const) {
     for (const equityTargetPct of p4EqTargets) {
-      for (const day1EquityPct of p4Day1Options) {
-        for (const dcaMonths of [12, 24, 48]) {
-          for (const drawdownExitDropPct of p4Drops) {
-            for (const drawdownExitReentryMonths of p4Waits) {
-              for (const drawdownExitSpreadMonths of p4Spreads) {
-                for (const athTriggerIndex of athIndices) {
-                  for (const drawdownReference of peakRefs) {
-                    addEntry({
-                      deploymentStrategy: dep,
-                      marketTimingStrategy: 'drawdown_exit',
-                      equityTargetPct,
-                      day1EquityPct,
-                      dcaMonths,
-                      drawdownExitDropPct,
-                      drawdownExitReentryMonths,
-                      drawdownExitSpreadMonths,
-                      athTriggerIndex,
-                      drawdownReference,
-                    });
+      for (const nasdaqEquityPct of p34Splits) {
+        for (const day1EquityPct of p4Day1Options) {
+          for (const dcaMonths of [12, 24, 48]) {
+            for (const drawdownExitDropPct of p4Drops) {
+              for (const drawdownExitReentryMonths of p4Waits) {
+                for (const drawdownExitSpreadMonths of p4Spreads) {
+                  for (const athTriggerIndex of athIndices) {
+                    for (const drawdownReference of peakRefs) {
+                      addEntry({
+                        deploymentStrategy: dep,
+                        marketTimingStrategy: 'drawdown_exit',
+                        equityTargetPct,
+                        nasdaqEquityPct,
+                        day1EquityPct,
+                        dcaMonths,
+                        drawdownExitDropPct,
+                        drawdownExitReentryMonths,
+                        drawdownExitSpreadMonths,
+                        athTriggerIndex,
+                        drawdownReference,
+                      });
+                    }
                   }
                 }
               }
@@ -2491,27 +2526,30 @@ export function buildDeploymentGridEntries(
   }
 
   for (const equityTargetPct of p4EqTargets) {
-    for (const day1EquityPct of p4Day1Options) {
-      for (const glidepathYears of [5, 10, 20]) {
-        for (const glidepathStepMonths of [1, 12]) {
-          for (const drawdownExitDropPct of p4Drops) {
-            for (const drawdownExitReentryMonths of p4Waits) {
-              for (const drawdownExitSpreadMonths of p4Spreads) {
-                for (const athTriggerIndex of athIndices) {
-                  for (const drawdownReference of peakRefs) {
-                    addEntry({
-                      deploymentStrategy: 'glidepath',
-                      marketTimingStrategy: 'drawdown_exit',
-                      equityTargetPct,
-                      day1EquityPct,
-                      glidepathYears,
-                      glidepathStepMonths,
-                      drawdownExitDropPct,
-                      drawdownExitReentryMonths,
-                      drawdownExitSpreadMonths,
-                      athTriggerIndex,
-                      drawdownReference,
-                    });
+    for (const nasdaqEquityPct of p34Splits) {
+      for (const day1EquityPct of p4Day1Options) {
+        for (const glidepathYears of [5, 10, 20]) {
+          for (const glidepathStepMonths of [1, 12]) {
+            for (const drawdownExitDropPct of p4Drops) {
+              for (const drawdownExitReentryMonths of p4Waits) {
+                for (const drawdownExitSpreadMonths of p4Spreads) {
+                  for (const athTriggerIndex of athIndices) {
+                    for (const drawdownReference of peakRefs) {
+                      addEntry({
+                        deploymentStrategy: 'glidepath',
+                        marketTimingStrategy: 'drawdown_exit',
+                        equityTargetPct,
+                        nasdaqEquityPct,
+                        day1EquityPct,
+                        glidepathYears,
+                        glidepathStepMonths,
+                        drawdownExitDropPct,
+                        drawdownExitReentryMonths,
+                        drawdownExitSpreadMonths,
+                        athTriggerIndex,
+                        drawdownReference,
+                      });
+                    }
                   }
                 }
               }

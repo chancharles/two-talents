@@ -573,20 +573,10 @@ export function Sidebar({
       {/* 3. Asset Allocation & Return Assumptions */}
       <CollapsibleSection
         title="Allocation & Return Modeling"
-        badge={`${Math.round((1 - params.nasdaqEquityPct) * 100)}/${Math.round(params.nasdaqEquityPct * 100)} S&P/NDX`}
+        badge={`Cash ${(params.cashYield * 100).toFixed(1)}% · ${params.rebalanceMode}`}
         isOpen={openSections.allocation}
         onToggle={() => toggleSection('allocation')}
       >
-        <SliderField
-          label="Equity Index Split (S&P / NASDAQ)"
-          display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
-          min={0}
-          max={1}
-          step={0.05}
-          value={params.nasdaqEquityPct}
-          onChange={(v) => update('nasdaqEquityPct', v)}
-        />
-
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex gap-2 items-start">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
           <span>
@@ -683,6 +673,16 @@ export function Sidebar({
           step={0.05}
           value={params.equityTargetPct}
           onChange={(v) => update('equityTargetPct', v)}
+        />
+
+        <SliderField
+          label="Equity Index Split (S&P / NASDAQ)"
+          display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.nasdaqEquityPct}
+          onChange={(v) => update('nasdaqEquityPct', v)}
         />
 
         <label className="block space-y-1">
