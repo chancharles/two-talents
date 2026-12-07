@@ -65,6 +65,12 @@ function resolveInitialYear(selectedStartYm: string, availableYears: number[]): 
   return availableYears[0] ?? 1928;
 }
 
+function resolveDefaultIndexScope(nasdaqEquityPct: number): GridIndexScope {
+  if (nasdaqEquityPct <= 0) return 'sp500';
+  if (nasdaqEquityPct >= 1) return 'nasdaq';
+  return 'both';
+}
+
 export function StrategyOptimizerModal({
   open,
   onClose,
@@ -80,7 +86,9 @@ export function StrategyOptimizerModal({
   const availableYears = useMemo(() => getAvailableStartYears(series), [series]);
   const [initialSaved] = useState(() => loadSavedGridSearch());
   const [indexScope, setIndexScope] = useState<GridIndexScope>(
-    () => initialSaved?.indexScope ?? 'both',
+    () =>
+      initialSaved?.indexScope ??
+      resolveDefaultIndexScope(params.nasdaqEquityPct),
   );
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     if (initialSaved && availableYears.includes(initialSaved.year)) {
@@ -121,7 +129,7 @@ export function StrategyOptimizerModal({
       : {
           status: 'idle',
           year: selectedYear,
-          indexScope: 'both',
+          indexScope: resolveDefaultIndexScope(params.nasdaqEquityPct),
           evaluated: 0,
           total: 0,
           survivedCount: 0,
@@ -137,8 +145,9 @@ export function StrategyOptimizerModal({
     if (!open) return;
     if (gridState.status === 'idle') {
       setSelectedYear(resolveInitialYear(selectedStartYm, availableYears));
+      setIndexScope(resolveDefaultIndexScope(params.nasdaqEquityPct));
     }
-  }, [open, selectedStartYm, availableYears, gridState.status]);
+  }, [open, selectedStartYm, availableYears, params.nasdaqEquityPct, gridState.status]);
 
   useEffect(() => {
     if (!open) return;
