@@ -12,6 +12,7 @@ import type {
   DrawdownReference,
   FundingSource,
   GauntletSummary,
+  GridIndexScope,
   MarketTimingStrategy,
   MonthlyPoint,
   MonthlySnapshot,
@@ -2355,6 +2356,7 @@ function formatGridEntryLabel(p: SimulationParams): string {
 export function buildDeploymentGridEntries(
   baseParams: SimulationParams,
   year: number,
+  indexScope: GridIndexScope = 'both',
 ): GridSearchEntry[] {
   const entries: GridSearchEntry[] = [];
   const seen = new Set<string>();
@@ -2419,13 +2421,26 @@ export function buildDeploymentGridEntries(
     });
   };
 
+  const p1NdxPct =
+    indexScope === 'sp500'
+      ? 0
+      : indexScope === 'nasdaq'
+        ? 1
+        : baseParams.nasdaqEquityPct;
+  const p1TriggerIdx: AthTriggerIndex =
+    indexScope === 'sp500'
+      ? 'sp500'
+      : indexScope === 'nasdaq'
+        ? 'nasdaq'
+        : baseParams.athTriggerIndex;
+
   // Phase 1: Always evaluate the user's current slider values first (11 baseline combos)
   for (const cfg of buildDeploymentCombinationConfigs(baseParams)) {
     addEntry({
       deploymentStrategy: cfg.deploymentStrategy,
       marketTimingStrategy: cfg.marketTimingStrategy,
       equityTargetPct: baseParams.equityTargetPct,
-      nasdaqEquityPct: baseParams.nasdaqEquityPct,
+      nasdaqEquityPct: p1NdxPct,
       rebalanceMode: baseParams.rebalanceMode,
       day1EquityPct: baseParams.day1EquityPct,
       dcaMonths: baseParams.dcaMonths,
@@ -2434,16 +2449,37 @@ export function buildDeploymentGridEntries(
       drawdownExitDropPct: baseParams.drawdownExitDropPct,
       drawdownExitReentryMonths: baseParams.drawdownExitReentryMonths,
       drawdownExitSpreadMonths: baseParams.drawdownExitSpreadMonths,
-      athTriggerIndex: baseParams.athTriggerIndex,
+      athTriggerIndex: p1TriggerIdx,
       drawdownReference: baseParams.drawdownReference,
     });
   }
 
   const allEquityTargets = Array.from({ length: 21 }, (_, i) => Number((i * 0.05).toFixed(2)));
-  const athIndices: AthTriggerIndex[] = year >= 1971 ? ['sp500', 'nasdaq'] : ['sp500'];
+  const athIndices: AthTriggerIndex[] =
+    indexScope === 'sp500'
+      ? ['sp500']
+      : indexScope === 'nasdaq'
+        ? ['nasdaq']
+        : year >= 1971
+          ? ['sp500', 'nasdaq']
+          : ['sp500'];
   const peakRefs: DrawdownReference[] = ['ath', 'local_peak'];
-  const p2Splits = year >= 1971 ? [0, 0.25, 0.5, 0.75, 1.0] : [0];
-  const p34Splits = year >= 1971 ? [0, 0.5, 1.0] : [0];
+  const p2Splits =
+    indexScope === 'sp500'
+      ? [0]
+      : indexScope === 'nasdaq'
+        ? [1]
+        : year >= 1971
+          ? [0, 0.25, 0.5, 0.75, 1.0]
+          : [0];
+  const p34Splits =
+    indexScope === 'sp500'
+      ? [0]
+      : indexScope === 'nasdaq'
+        ? [1]
+        : year >= 1971
+          ? [0, 0.5, 1.0]
+          : [0];
   const allRebModes: RebalanceMode[] = ['annual', 'threshold', 'none'];
   const getRebModes = (eqPct: number): RebalanceMode[] =>
     eqPct > 0 && eqPct < 1 ? allRebModes : [baseParams.rebalanceMode];

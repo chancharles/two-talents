@@ -1,11 +1,16 @@
 import { parseSimulationParams } from '../engine/config';
-import type { SimulationParams, YearStrategyResult } from '../engine/types';
+import type {
+  GridIndexScope,
+  SimulationParams,
+  YearStrategyResult,
+} from '../engine/types';
 
 export const PARAMS_STORAGE_KEY = 'two-talents.simulationParams.v1';
 export const GRID_SEARCH_STORAGE_KEY = 'two-talents.gridSearchResult.v1';
 
 export interface SavedGridSearch {
   year: number;
+  indexScope?: GridIndexScope;
   status: 'stopped' | 'done';
   evaluated: number;
   total: number;
@@ -85,8 +90,15 @@ export function loadSavedGridSearch(): SavedGridSearch | null {
       return null;
     }
     const runParams = parseSimulationParams(obj.runParams);
+    const indexScope: GridIndexScope =
+      obj.indexScope === 'sp500' ||
+      obj.indexScope === 'nasdaq' ||
+      obj.indexScope === 'both'
+        ? obj.indexScope
+        : 'both';
     return {
       year: obj.year,
+      indexScope,
       status: obj.status,
       evaluated: obj.evaluated,
       total: obj.total,

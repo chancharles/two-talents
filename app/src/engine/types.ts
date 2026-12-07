@@ -71,6 +71,8 @@ export type RebalanceMode = 'annual' | 'threshold' | 'none';
 
 export type AthTriggerIndex = 'sp500' | 'nasdaq';
 
+export type GridIndexScope = 'sp500' | 'nasdaq' | 'both';
+
 export type DrawdownReference = 'ath' | 'local_peak';
 
 export interface NasdaqLookup {

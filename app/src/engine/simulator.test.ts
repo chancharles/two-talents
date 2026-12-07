@@ -1046,6 +1046,17 @@ describe('S&P 500 Simulation Engine', () => {
     expect(rebModes.has('threshold')).toBe(true);
     expect(rebModes.has('none')).toBe(true);
 
+    // Index scope 'sp500' restricts to 100% S&P 500 + sp500 trigger; 'nasdaq' restricts to 100% NASDAQ + nasdaq trigger
+    const spOnlyEntries = buildDeploymentGridEntries(customParams, 2000, 'sp500');
+    expect(spOnlyEntries.every((e) => (e.patch.nasdaqEquityPct ?? 0) === 0)).toBe(true);
+    expect(spOnlyEntries.every((e) => (e.patch.athTriggerIndex ?? 'sp500') === 'sp500')).toBe(true);
+
+    const ndxOnlyEntries = buildDeploymentGridEntries(customParams, 2000, 'nasdaq');
+    expect(ndxOnlyEntries.every((e) => (e.patch.nasdaqEquityPct ?? 1) === 1)).toBe(true);
+    expect(ndxOnlyEntries.every((e) => (e.patch.athTriggerIndex ?? 'nasdaq') === 'nasdaq')).toBe(true);
+    expect(spOnlyEntries.length).toBeLessThan(entries.length);
+    expect(ndxOnlyEntries.length).toBeLessThan(entries.length);
+
     // Pre-1971 years skip NASDAQ trigger index duplicates
     const pre1971Entries = buildDeploymentGridEntries(customParams, 1966);
     expect(pre1971Entries.length).toBeLessThan(entries.length);

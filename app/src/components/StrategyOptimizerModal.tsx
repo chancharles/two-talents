@@ -5,6 +5,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Info,
   Loader2,
   Play,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
 } from '../engine/simulator';
 import type {
   DailyPoint,
+  GridIndexScope,
   MonthlyPoint,
   NasdaqLookup,
   SimulationParams,
@@ -77,6 +79,9 @@ export function StrategyOptimizerModal({
 }: StrategyOptimizerModalProps) {
   const availableYears = useMemo(() => getAvailableStartYears(series), [series]);
   const [initialSaved] = useState(() => loadSavedGridSearch());
+  const [indexScope, setIndexScope] = useState<GridIndexScope>(
+    () => initialSaved?.indexScope ?? 'both',
+  );
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     if (initialSaved && availableYears.includes(initialSaved.year)) {
       return initialSaved.year;
@@ -87,6 +92,7 @@ export function StrategyOptimizerModal({
   type GridRunState = {
     status: 'idle' | 'running' | 'stopped' | 'done';
     year: number;
+    indexScope: GridIndexScope;
     evaluated: number;
     total: number;
     survivedCount: number;
@@ -102,6 +108,7 @@ export function StrategyOptimizerModal({
       ? {
           status: initialSaved.status,
           year: initialSaved.year,
+          indexScope: initialSaved.indexScope ?? 'both',
           evaluated: initialSaved.evaluated,
           total: initialSaved.total,
           survivedCount: initialSaved.survivedCount,
@@ -114,6 +121,7 @@ export function StrategyOptimizerModal({
       : {
           status: 'idle',
           year: selectedYear,
+          indexScope: 'both',
           evaluated: 0,
           total: 0,
           survivedCount: 0,
@@ -143,21 +151,31 @@ export function StrategyOptimizerModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
+  const scopedParams = useMemo<SimulationParams>(() => {
+    if (indexScope === 'sp500') {
+      return { ...params, nasdaqEquityPct: 0, athTriggerIndex: 'sp500' };
+    }
+    if (indexScope === 'nasdaq') {
+      return { ...params, nasdaqEquityPct: 1, athTriggerIndex: 'nasdaq' };
+    }
+    return params;
+  }, [params, indexScope]);
+
   const baselineSummary = useMemo(() => {
     if (!open) return null;
     return evaluateStrategiesForYear(
       series,
       selectedYear,
-      params,
+      scopedParams,
       dailySeries,
       nasdaqLookup,
     );
-  }, [open, series, selectedYear, params, dailySeries, nasdaqLookup]);
+  }, [open, series, selectedYear, scopedParams, dailySeries, nasdaqLookup]);
 
   const gridEntries = useMemo(() => {
     if (!open) return [];
-    return buildDeploymentGridEntries(params, selectedYear);
-  }, [open, params, selectedYear]);
+    return buildDeploymentGridEntries(params, selectedYear, indexScope);
+  }, [open, params, selectedYear, indexScope]);
 
   const abortRef = useRef(false);
   const timerRef = useRef<number | null>(null);
@@ -178,6 +196,7 @@ export function StrategyOptimizerModal({
       if (next.evaluated > 0 && next.runParams) {
         saveGridSearch({
           year: next.year,
+          indexScope: next.indexScope,
           status: 'stopped',
           evaluated: next.evaluated,
           total: next.total,
@@ -203,6 +222,7 @@ export function StrategyOptimizerModal({
     setGridState({
       status: 'idle',
       year: selectedYear,
+      indexScope,
       evaluated: 0,
       total: 0,
       survivedCount: 0,
@@ -212,14 +232,17 @@ export function StrategyOptimizerModal({
       runParams: null,
       savedAt: '',
     });
-  }, [selectedYear]);
+  }, [selectedYear, indexScope]);
 
-  // If the user closes the modal or switches year while running, pause & save progress
+  // If the user closes the modal or switches year/scope while running, pause & save progress
   useEffect(() => {
-    if ((!open || selectedYear !== gridState.year) && gridState.status === 'running') {
+    if (
+      (!open || selectedYear !== gridState.year || indexScope !== gridState.indexScope) &&
+      gridState.status === 'running'
+    ) {
       stopGridSearch();
     }
-  }, [open, selectedYear, gridState.year, gridState.status, stopGridSearch]);
+  }, [open, selectedYear, indexScope, gridState.year, gridState.indexScope, gridState.status, stopGridSearch]);
 
   useEffect(() => {
     return () => {
@@ -240,9 +263,10 @@ export function StrategyOptimizerModal({
 
     const total = gridEntries.length;
     const runYear = selectedYear;
+    const runScope = indexScope;
     const runParamsSnapshot: SimulationParams = {
-      ...params,
-      withdrawalOrder: [...params.withdrawalOrder],
+      ...scopedParams,
+      withdrawalOrder: [...scopedParams.withdrawalOrder],
     };
     const startTime = performance.now();
     let idx = 0;
@@ -254,6 +278,7 @@ export function StrategyOptimizerModal({
     setGridState({
       status: 'running',
       year: runYear,
+      indexScope: runScope,
       evaluated: 0,
       total,
       survivedCount: 0,
@@ -317,6 +342,7 @@ export function StrategyOptimizerModal({
         setGridState({
           status: finished ? 'done' : 'running',
           year: runYear,
+          indexScope: runScope,
           evaluated: idx,
           total,
           survivedCount,
@@ -330,6 +356,7 @@ export function StrategyOptimizerModal({
         if (finished) {
           saveGridSearch({
             year: runYear,
+            indexScope: runScope,
             status: 'done',
             evaluated: idx,
             total,
@@ -355,7 +382,10 @@ export function StrategyOptimizerModal({
 
   if (!open || !baselineSummary) return null;
 
-  const isGridActive = gridState.status !== 'idle' && gridState.year === selectedYear;
+  const isGridActive =
+    gridState.status !== 'idle' &&
+    gridState.year === selectedYear &&
+    gridState.indexScope === indexScope;
   const summary = isGridActive
     ? {
         ...baselineSummary,
@@ -375,11 +405,21 @@ export function StrategyOptimizerModal({
   const formatEndingWealth = (r: YearStrategyResult) =>
     formatCad(realMode ? r.endingTotalReal : r.endingTotalNominal, true);
 
-  const applyPatch = (r: YearStrategyResult): Partial<SimulationParams> =>
-    r.paramsPatch ?? {
+  const applyPatch = (r: YearStrategyResult): Partial<SimulationParams> => {
+    if (r.paramsPatch) {
+      if (indexScope === 'sp500') {
+        return { ...r.paramsPatch, nasdaqEquityPct: 0, athTriggerIndex: 'sp500' };
+      }
+      if (indexScope === 'nasdaq') {
+        return { ...r.paramsPatch, nasdaqEquityPct: 1, athTriggerIndex: 'nasdaq' };
+      }
+      return r.paramsPatch;
+    }
+    return {
       deploymentStrategy: r.deploymentStrategy,
       marketTimingStrategy: r.marketTimingStrategy,
     };
+  };
 
   return (
     <div
@@ -502,6 +542,50 @@ export function StrategyOptimizerModal({
 
           {/* Brute-Force Grid Search Bar */}
           <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+            {/* 3-Way Index Scope Selector */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-200">
+                  Index Scope
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-xs shrink-0">
+                  {(
+                    [
+                      { value: 'sp500', label: 'S&P' },
+                      { value: 'nasdaq', label: 'NASDAQ' },
+                      { value: 'both', label: 'S&P & NASDAQ' },
+                    ] as Array<{ value: GridIndexScope; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setIndexScope(opt.value)}
+                      className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                        indexScope === opt.value
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5 text-[11px] text-slate-300 leading-relaxed flex items-start gap-2">
+                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-400" />
+                <div>
+                  <span className="font-semibold text-sky-300">
+                    Index Scope ({indexScope === 'sp500' ? 'S&P' : indexScope === 'nasdaq' ? 'NASDAQ' : 'S&P & NASDAQ'}):
+                  </span>{' '}
+                  {indexScope === 'sp500'
+                    ? '100% S&P 500 equity holdings with S&P 500 as the ATH/Peak exit trigger (faster search).'
+                    : indexScope === 'nasdaq'
+                      ? '100% NASDAQ equity holdings with NASDAQ as the ATH/Peak exit trigger (NASDAQ data begins 1971-02; falls back to S&P 500 for earlier years).'
+                      : 'Tests both S&P 500 and NASDAQ trigger indices across multiple S&P/NASDAQ equity split ratios (0%, 25%, 50%, 75%, 100%).'}
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-slate-300">
                 <span className="font-semibold text-violet-300">
@@ -620,7 +704,12 @@ export function StrategyOptimizerModal({
                           {formatCad(rpTotal, true)} wealth · {formatCad(rp.annualSpendingCad, true)}/yr · {rp.horizonYears}y ·{' '}
                           {rp.simulationGranularity} · {rp.withdrawalStrategy} ·{' '}
                           {Math.round(rp.currentEquityPct * 100)}% current eq ·{' '}
-                          {rp.province} {rp.filingStatus}
+                          {gridState.indexScope === 'sp500'
+                            ? 'S&P only'
+                            : gridState.indexScope === 'nasdaq'
+                              ? 'NASDAQ only'
+                              : 'S&P & NASDAQ'}{' '}
+                          · {rp.province} {rp.filingStatus}
                         </span>
                         {settingsChanged && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
