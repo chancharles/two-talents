@@ -370,7 +370,7 @@ export function Sidebar({
       {/* 1. Accounts */}
       <CollapsibleSection
         title="Accounts"
-        badge={formatCad(totalWealthCad, true)}
+        badge={`${formatCad(totalWealthCad, true)} · ${Math.round(params.currentEquityPct * 100)}/${Math.round((1 - params.currentEquityPct) * 100)} Eq/Cash`}
         isOpen={openSections.accounts}
         onToggle={() => toggleSection('accounts')}
       >
