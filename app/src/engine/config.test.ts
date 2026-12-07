@@ -6,6 +6,7 @@ import {
   PROVINCIAL_TAX_CONFIG,
 } from './canadianTax';
 import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from './config';
+import { parseModelJson, serializeModelJson } from './modelJson';
 
 describe('simulation.config.json loader & validator', () => {
   it('loads baseline defaults cleanly from simulation.config.json', () => {
@@ -218,5 +219,28 @@ describe('simulation.config.json loader & validator', () => {
         drawdownReference: 'rolling_52w',
       }),
     ).toThrow(/drawdownReference/);
+  });
+
+  it('serializes and parses exported model JSON with optional selectedStartYm', () => {
+    const json = serializeModelJson(
+      { ...INITIAL_SIMULATION_PARAMS, equityTargetPct: 0.85 },
+      '2007-10',
+    );
+    const parsed = parseModelJson(json);
+    expect(parsed.selectedStartYm).toBe('2007-10');
+    expect(parsed.params.equityTargetPct).toBe(0.85);
+
+    // Accepts partial bare params object and fills defaults
+    const partial = parseModelJson(JSON.stringify({ annualSpendingCad: 60_000 }));
+    expect(partial.selectedStartYm).toBeUndefined();
+    expect(partial.params.annualSpendingCad).toBe(60_000);
+    expect(partial.params.horizonYears).toBe(INITIAL_SIMULATION_PARAMS.horizonYears);
+
+    expect(() => parseModelJson('not-json')).toThrow(/Invalid JSON/i);
+    expect(() =>
+      parseModelJson(
+        JSON.stringify({ selectedStartYm: '2007', params: INITIAL_SIMULATION_PARAMS }),
+      ),
+    ).toThrow(/selectedStartYm/);
   });
 });

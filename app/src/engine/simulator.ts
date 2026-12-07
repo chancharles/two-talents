@@ -156,7 +156,9 @@ type TradeCallback = (
   type: 'buy' | 'sell' | 'wait',
   amountNominal: number,
   reason: string,
-  detail?: string,
+  detail: string | undefined,
+  equitiesAfterNominal: number,
+  cashAfterNominal: number,
 ) => void;
 
 function createInitialDipBuyAthSellState(
@@ -259,6 +261,8 @@ function applyDipBuyAthSell(
         buyAmt,
         `Dip Buy (-${pctLabel}% ${refLabel})`,
         `${indexLabel} ${formatIndexNum(close)} vs ${indexLabel} ${refLabel} ${formatIndexNum(state.cycleAth)} (${state.cycleAthDate}) — ${ddPct}%, crossed -${pctLabel}%`,
+        equities,
+        undeployedCash,
       );
     }
     state.buyTier += 1;
@@ -289,6 +293,8 @@ function applyDipBuyAthSell(
           sellAmt,
           `${refLabel} Take-Profit (+${pctLabel}%)`,
           `${indexLabel} ${formatIndexNum(close)} vs Prior ${indexLabel} ${refLabel} ${formatIndexNum(state.cycleAth)} (${state.cycleAthDate}) — +${gainPct}%, crossed +${pctLabel}%`,
+          equities,
+          undeployedCash,
         );
       }
       state.sellTier += 1;
@@ -397,6 +403,8 @@ function applyMonthlyDeployment(
           buyAmt,
           'DCA Tranche',
           `Scheduled month ${Math.min(monthOffset, params.dcaMonths)}/${params.dcaMonths}`,
+          equities,
+          undeployedCash,
         );
       }
     } else {
@@ -409,6 +417,8 @@ function applyMonthlyDeployment(
           sellAmt,
           'DCA Trim',
           `Scheduled month ${Math.min(monthOffset, params.dcaMonths)}/${params.dcaMonths}`,
+          equities,
+          undeployedCash,
         );
       }
     }
@@ -434,6 +444,8 @@ function applyMonthlyDeployment(
           accelAmt,
           `Dip Accel (-${pctLabel}%)`,
           `Local DD ${ddPct}% crossed -${pctLabel}% trigger`,
+          equities,
+          undeployedCash,
         );
       }
       tranchesTriggered += 1;
@@ -455,6 +467,8 @@ function applyMonthlyDeployment(
               buyAmt,
               'DCA Tranche',
               `Scheduled month ${Math.min(monthOffset, params.dcaMonths)}/${params.dcaMonths}`,
+              equities,
+              undeployedCash,
             );
           }
         } else {
@@ -467,6 +481,8 @@ function applyMonthlyDeployment(
               sellAmt,
               'DCA Trim',
               `Scheduled month ${Math.min(monthOffset, params.dcaMonths)}/${params.dcaMonths}`,
+              equities,
+              undeployedCash,
             );
           }
         }
@@ -956,6 +972,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
             params.drawdownExitSpreadMonths > 1
               ? `After ${params.drawdownExitReentryMonths}m wait (1/${params.drawdownExitSpreadMonths} spread)`
               : `After ${params.drawdownExitReentryMonths}m wait window`,
+            equities,
+            undeployedCash,
           );
         }
         if (reentrySpreadRemaining === 0) {
@@ -988,6 +1006,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
           deployed.deployedAmt,
           'Re-Entry Tranche',
           `Re-entry spread ${trancheNum}/${params.drawdownExitSpreadMonths}`,
+          equities,
+          undeployedCash,
         );
       }
       if (reentrySpreadRemaining === 0) {
@@ -1017,6 +1037,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
               exitAmt,
               `${exitPrefix} (-${dropPct}%)${triggerSuffix}`,
               triggerDetail,
+              equities,
+              undeployedCash,
             );
           } else {
             onTrade(
@@ -1024,6 +1046,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
               0,
               `Wait Window Started (-${dropPct}%)${triggerSuffix}`,
               `${triggerDetail}; waiting ${params.drawdownExitReentryMonths}m to buy`,
+              equities,
+              undeployedCash,
             );
           }
         }
@@ -1044,8 +1068,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       undeployedCash,
       dipBuyAthSellState,
       onTrade
-        ? (type, amt, reason, detail) =>
-            onTrade(type, amt, `${reason}${triggerSuffix}`, detail)
+        ? (type, amt, reason, detail, eqAfter, cashAfter) =>
+            onTrade(type, amt, `${reason}${triggerSuffix}`, detail, eqAfter, cashAfter)
         : undefined,
       idxName,
       refName,
@@ -1154,6 +1178,10 @@ function simulateCohortDaily(
       ym: startPoint.ym,
       amountNominal: initialBuckets.trade.amountNominal,
       amountReal: initialBuckets.trade.amountNominal,
+      equitiesNominal: equities,
+      cashNominal: undeployedCash,
+      equitiesReal: equities,
+      cashReal: undeployedCash,
       sp500Close: startDay.close,
       reason: initialBuckets.trade.reason,
       detail: initialBuckets.trade.detail,
@@ -1303,6 +1331,8 @@ function simulateCohortDaily(
           amountNominal,
           reason,
           detail,
+          equitiesAfterNominal,
+          cashAfterNominal,
         ) => {
           if (type !== 'wait' && amountNominal <= 0.01) return;
           transactions.push({
@@ -1311,6 +1341,10 @@ function simulateCohortDaily(
             ym: day.ym,
             amountNominal,
             amountReal: amountNominal / cpiFactorDaily,
+            equitiesNominal: equitiesAfterNominal,
+            cashNominal: cashAfterNominal,
+            equitiesReal: equitiesAfterNominal / cpiFactorDaily,
+            cashReal: cashAfterNominal / cpiFactorDaily,
             sp500Close: day.close,
             reason,
             ...(detail ? { detail } : {}),
@@ -1372,6 +1406,8 @@ function simulateCohortDaily(
               params.drawdownExitSpreadMonths > 1
                 ? `After ${params.drawdownExitReentryMonths}m wait (1/${params.drawdownExitSpreadMonths} spread)`
                 : `After ${params.drawdownExitReentryMonths}m wait window`,
+              equities,
+              undeployedCash,
             );
           }
           if (reentrySpreadMonthsRemaining > 0) {
@@ -1408,6 +1444,8 @@ function simulateCohortDaily(
               deployed.deployedAmt,
               'Re-Entry Tranche',
               `Re-entry spread ${trancheNum}/${params.drawdownExitSpreadMonths}`,
+              equities,
+              undeployedCash,
             );
           }
           if (reentrySpreadMonthsRemaining > 0) {
@@ -1440,6 +1478,8 @@ function simulateCohortDaily(
                 exitAmt,
                 `${exitPrefix} (-${dropPct}%)${triggerSuffix}`,
                 triggerDetail,
+                equities,
+                undeployedCash,
               );
             } else {
               recordDailyTrade(
@@ -1447,6 +1487,8 @@ function simulateCohortDaily(
                 0,
                 `Wait Window Started (-${dropPct}%)${triggerSuffix}`,
                 `${triggerDetail}; waiting ${params.drawdownExitReentryMonths}m to buy`,
+                equities,
+                undeployedCash,
               );
             }
           }
@@ -1471,8 +1513,8 @@ function simulateCohortDaily(
         undeployedCash,
         dipBuyAthSellState,
         recordDailyTrade
-          ? (type, amt, reason, detail) =>
-              recordDailyTrade(type, amt, `${reason}${triggerSuffix}`, detail)
+          ? (type, amt, reason, detail, eqAfter, cashAfter) =>
+              recordDailyTrade(type, amt, `${reason}${triggerSuffix}`, detail, eqAfter, cashAfter)
           : undefined,
         idxName,
         refName,
@@ -1662,6 +1704,10 @@ export function simulateCohort(
       ym: startPoint.ym,
       amountNominal: initialBuckets.trade.amountNominal,
       amountReal: initialBuckets.trade.amountNominal,
+      equitiesNominal: equities,
+      cashNominal: undeployedCash,
+      equitiesReal: equities,
+      cashReal: undeployedCash,
       sp500Close: startPoint.close,
       reason: initialBuckets.trade.reason,
       detail: initialBuckets.trade.detail,
@@ -1775,7 +1821,7 @@ export function simulateCohort(
       params,
       nasdaqLookup,
       onTrade: transactions
-        ? (type, amountNominal, reason, detail) => {
+        ? (type, amountNominal, reason, detail, equitiesAfterNominal, cashAfterNominal) => {
             if (type !== 'wait' && amountNominal <= 0.01) return;
             transactions.push({
               type,
@@ -1783,6 +1829,10 @@ export function simulateCohort(
               ym: point.ym,
               amountNominal,
               amountReal: amountNominal / cpiFactor,
+              equitiesNominal: equitiesAfterNominal,
+              cashNominal: cashAfterNominal,
+              equitiesReal: equitiesAfterNominal / cpiFactor,
+              cashReal: cashAfterNominal / cpiFactor,
               sp500Close: point.close,
               reason,
               ...(detail ? { detail } : {}),

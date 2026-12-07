@@ -24,6 +24,7 @@ import {
   ArrowUpRight,
   Calendar,
   Clock,
+  Info,
   TrendingDown,
 } from 'lucide-react';
 import { CRISIS_PRESETS, findIndexByYm } from '../engine/sp500';
@@ -33,6 +34,7 @@ import type {
   MonthlyPoint,
   NasdaqLookup,
   SimulationParams,
+  TradeTransaction,
 } from '../engine/types';
 import { formatCad, formatPct } from '../utils/format';
 
@@ -72,6 +74,13 @@ export function ReplayView({
   const toggleSeries = (key: SeriesKey) => {
     setVisibleSeries((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const [hoveredTx, setHoveredTx] = useState<{
+    tx: TradeTransaction;
+    ndxClose: number | null;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const startIdx = useMemo(
     () => findIndexByYm(series, selectedStartYm),
@@ -539,7 +548,10 @@ export function ReplayView({
               No buy or sell transactions occurred under the current deployment and market-timing rules.
             </p>
           ) : (
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60">
+            <div
+              className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
+              onScroll={() => hoveredTx && setHoveredTx(null)}
+            >
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-950 border-b border-slate-800 text-[11px] text-slate-400">
                   <tr>
@@ -549,8 +561,9 @@ export function ReplayView({
                     <th className="py-2 px-3 text-right">
                       Amount ({realMode ? 'Real' : 'Nominal'})
                     </th>
-                    <th className="py-2 px-3 text-right">S&amp;P 500</th>
-                    <th className="py-2 px-3 text-right">NASDAQ</th>
+                    <th className="py-2 px-3 text-right">
+                      Eq / Cash Split ({realMode ? 'Real' : 'Nominal'})
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 tabular-nums">
@@ -559,10 +572,21 @@ export function ReplayView({
                       nasdaqDailyByDate.get(tx.date) ?? nasdaqByYm.get(tx.ym)?.close ?? null;
                     const isBuy = tx.type === 'buy';
                     const isWait = tx.type === 'wait';
+                    const eqVal = realMode ? tx.equitiesReal : tx.equitiesNominal;
+                    const cashVal = realMode ? tx.cashReal : tx.cashNominal;
+                    const showTooltip = (el: HTMLElement) => {
+                      const rect = el.getBoundingClientRect();
+                      setHoveredTx({
+                        tx,
+                        ndxClose,
+                        x: rect.right + 8,
+                        y: rect.top + rect.height / 2,
+                      });
+                    };
                     return (
                       <tr
                         key={`${tx.date}-${tx.type}-${idx}`}
-                        className="hover:bg-slate-900/60"
+                        className="group/txrow hover:bg-slate-900/60"
                       >
                         <td className="py-2 px-3">
                           <span
@@ -585,7 +609,20 @@ export function ReplayView({
                           </span>
                         </td>
                         <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap">
-                          {tx.date}
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>{tx.date}</span>
+                            <button
+                              type="button"
+                              aria-label={`Index closes on ${tx.date}`}
+                              onMouseEnter={(e) => showTooltip(e.currentTarget)}
+                              onMouseLeave={() => setHoveredTx(null)}
+                              onFocus={(e) => showTooltip(e.currentTarget)}
+                              onBlur={() => setHoveredTx(null)}
+                              className="opacity-0 group-hover/txrow:opacity-100 focus:opacity-100 transition-opacity text-slate-400 hover:text-sky-300 focus:text-sky-300 focus:outline-none cursor-help"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                         <td className="py-2 px-3 text-slate-200">
                           <div className="font-medium">{tx.reason}</div>
@@ -608,25 +645,55 @@ export function ReplayView({
                             ? '—'
                             : formatCad(realMode ? tx.amountReal : tx.amountNominal)}
                         </td>
-                        <td className="py-2 px-3 text-right text-slate-200 whitespace-nowrap">
-                          {tx.sp500Close.toLocaleString('en-US', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </td>
-                        <td className="py-2 px-3 text-right text-purple-300/90 whitespace-nowrap">
-                          {ndxClose !== null
-                            ? ndxClose.toLocaleString('en-US', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })
-                            : '—'}
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          <span className="text-emerald-300">
+                            {formatCad(eqVal, true)}
+                          </span>
+                          <span className="text-slate-500"> / </span>
+                          <span className="text-violet-300">
+                            {formatCad(cashVal, true)}
+                          </span>
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
+              {hoveredTx && (
+                <div
+                  role="tooltip"
+                  style={{
+                    left: `${hoveredTx.x}px`,
+                    top: `${hoveredTx.y}px`,
+                    transform: 'translateY(-50%)',
+                  }}
+                  className="pointer-events-none fixed z-50 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 shadow-2xl text-[11px] text-slate-200 space-y-1 tabular-nums"
+                >
+                  <div className="font-semibold text-slate-300 border-b border-slate-800 pb-1">
+                    {hoveredTx.tx.date}
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-slate-400">S&amp;P 500:</span>
+                    <span className="font-semibold text-slate-100">
+                      {hoveredTx.tx.sp500Close.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-slate-400">NASDAQ:</span>
+                    <span className="font-semibold text-purple-300">
+                      {hoveredTx.ndxClose !== null
+                        ? hoveredTx.ndxClose.toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

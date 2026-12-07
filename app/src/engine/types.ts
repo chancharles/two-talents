@@ -186,6 +186,10 @@ export interface TradeTransaction {
   ym: string;
   amountNominal: number;
   amountReal: number;
+  equitiesNominal: number;
+  cashNominal: number;
+  equitiesReal: number;
+  cashReal: number;
   sp500Close: number;
   reason: string;
   detail?: string;

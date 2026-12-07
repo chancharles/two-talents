@@ -26,6 +26,10 @@ run = "npm run typecheck"
 description = "Run the simulation engine unit tests"
 run = "npm run test"
 
+[tasks.eval]
+description = "Evaluate an exported model JSON headlessly without the UI"
+run = "npm run eval"
+
 [tasks.check]
 description = "Run typecheck, unit tests, and production build"
 depends = ["typecheck", "test", "build"]

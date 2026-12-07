@@ -2,8 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   GripVertical,
   Info,
   RotateCcw,
@@ -16,6 +19,7 @@ import {
   PROVINCIAL_TAX_CONFIG,
   formatBracketLines,
 } from '../engine/canadianTax';
+import { parseModelJson, serializeModelJson } from '../engine/modelJson';
 import {
   getStartingInvestableCad,
   isCashStartStrategy,
@@ -46,6 +50,8 @@ import { RangeSlider } from './RangeSlider';
 
 interface SidebarProps {
   params: SimulationParams;
+  selectedStartYm?: string;
+  onSelectStartYm?: (ym: string) => void;
   onChange: (next: SimulationParams) => void;
   onReset: () => void;
 }
@@ -81,6 +87,8 @@ function formatGlidepathStep(months: number): string {
 
 export function Sidebar({
   params,
+  selectedStartYm,
+  onSelectStartYm,
   onChange,
   onReset,
 }: SidebarProps) {
@@ -104,6 +112,67 @@ export function Sidebar({
   });
 
   const [draggedAccount, setDraggedAccount] = useState<AccountType | null>(null);
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [showImportPanel, setShowImportPanel] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
+
+  const handleExportJson = async () => {
+    const json = serializeModelJson(params, selectedStartYm);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(json);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = json;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedJson(true);
+      window.setTimeout(() => setCopiedJson(false), 2000);
+    } catch {
+      setShowImportPanel(true);
+      setImportText(json);
+      setImportError('Clipboard write blocked — copy the JSON below manually.');
+    }
+  };
+
+  const applyImportedJson = (rawText: string) => {
+    try {
+      const parsed = parseModelJson(rawText, params);
+      onChange(parsed.params);
+      if (parsed.selectedStartYm && onSelectStartYm) {
+        onSelectStartYm(parsed.selectedStartYm);
+      }
+      setImportError(null);
+      setImportSuccess('Model parameters imported.');
+      setShowImportPanel(false);
+      setImportText('');
+      window.setTimeout(() => setImportSuccess(null), 2500);
+    } catch (err) {
+      setImportSuccess(null);
+      setImportError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      setImportText(text);
+      if (text.trim()) {
+        applyImportedJson(text);
+      } else {
+        setImportError('Clipboard is empty.');
+      }
+    } catch {
+      setImportError('Clipboard read blocked — paste JSON into the box below.');
+    }
+  };
 
   const toggleSection = (key: keyof typeof openSections) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -118,25 +187,117 @@ export function Sidebar({
 
   return (
     <aside className="w-full lg:w-88 shrink-0 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-5 h-fit">
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-            Simulation Controls
-          </h2>
-          <p className="text-xs text-slate-400">
-            Investable: {formatCad(investableCad, true)} + Reserve:{' '}
-            {formatCad(params.cashReserveCad, true)}
-          </p>
+      <div className="border-b border-slate-800 pb-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+              Simulation Controls
+            </h2>
+            <p className="text-xs text-slate-400">
+              Investable: {formatCad(investableCad, true)} + Reserve:{' '}
+              {formatCad(params.cashReserveCad, true)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+            title="Reset to simulation.config.json defaults and clear saved changes"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
-          title="Reset to simulation.config.json defaults and clear saved changes"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Reset
-        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            title="Copy current model parameters as JSON to clipboard"
+          >
+            {copiedJson ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-emerald-300">Copied JSON</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 text-sky-400" />
+                <span>Export JSON</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowImportPanel((prev) => !prev);
+              setImportError(null);
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            title="Import model parameters from JSON"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5 text-violet-400" />
+            <span>Import JSON</span>
+          </button>
+        </div>
+
+        {importSuccess && (
+          <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1.5">
+            {importSuccess}
+          </div>
+        )}
+
+        {showImportPanel && (
+          <div className="rounded-xl bg-slate-950/90 border border-slate-700 p-2.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-300">
+                Paste Model JSON
+              </span>
+              <button
+                type="button"
+                onClick={handlePasteFromClipboard}
+                className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-200 transition cursor-pointer"
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                Paste Clipboard
+              </button>
+            </div>
+            <textarea
+              value={importText}
+              onChange={(e) => {
+                setImportText(e.target.value);
+                setImportError(null);
+              }}
+              rows={5}
+              placeholder='{"selectedStartYm": "2007-10", "params": { ... }}'
+              className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-[11px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+            />
+            {importError && (
+              <p className="text-[11px] text-rose-300 leading-snug">{importError}</p>
+            )}
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowImportPanel(false);
+                  setImportError(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!importText.trim()}
+                onClick={() => applyImportedJson(importText)}
+                className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer disabled:cursor-not-allowed"
+              >
+                Apply JSON
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Top-Level: Portfolio & Assumptions */}

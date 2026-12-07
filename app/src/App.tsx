@@ -205,6 +205,8 @@ export function App() {
       <main className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
         <Sidebar
           params={params}
+          selectedStartYm={selectedStartYm}
+          onSelectStartYm={setSelectedStartYm}
           onChange={setParams}
           onReset={() => {
             clearSavedParams();
