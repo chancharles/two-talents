@@ -94,10 +94,11 @@ export function Sidebar({
   const isDipBuyAthSell = params.marketTimingStrategy === 'dip_buy_ath_sell';
 
   const [openSections, setOpenSections] = useState({
+    portfolioAssumptions: false,
     granularity: false,
-    accounts: true,
-    spending: true,
-    allocation: true,
+    accounts: false,
+    spending: false,
+    allocation: false,
     deployment: true,
     drawdown: true,
   });
@@ -138,41 +139,23 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Summary Banner */}
-      <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-xs space-y-1">
-        <div className="flex justify-between">
-          <span className="text-slate-400">Total Starting Wealth</span>
-          <span className="font-semibold text-emerald-400">
-            {formatCad(totalWealthCad)}
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-slate-400">Initial Withdrawal Rate (Yr 1)</span>
-          <span className="font-medium text-slate-200">
-            {formatPct(
-              totalWealthCad > 0 ? params.annualSpendingCad / totalWealthCad : 0,
-              2,
-            )}
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-slate-400">Reserve Coverage</span>
-          <span className="font-medium text-sky-400">
-            {params.annualSpendingCad > 0
-              ? `${(params.cashReserveCad / params.annualSpendingCad).toFixed(1)} yrs`
-              : '∞'}
-          </span>
-        </div>
-      </div>
-
-      {/* 0. Baseline Profile & Settings (collapsed by default) */}
+      {/* Top-Level: Portfolio & Assumptions */}
       <CollapsibleSection
-        title="Baseline Profile & Settings"
-        badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'} · ${params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}`}
-        isOpen={openSections.granularity}
-        onToggle={() => toggleSection('granularity')}
+        title="Portfolio & Assumptions"
+        badge={`${formatCad(totalWealthCad, true)} · ${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)}/yr`}
+        isOpen={openSections.portfolioAssumptions}
+        onToggle={() => toggleSection('portfolioAssumptions')}
         withBorder={false}
       >
+        <div className="pl-2.5 border-l border-slate-800/80 space-y-3">
+          {/* 0. Baseline Profile & Settings (collapsed by default) */}
+          <CollapsibleSection
+            title="Baseline Profile & Settings"
+            badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'} · ${params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}`}
+            isOpen={openSections.granularity}
+            onToggle={() => toggleSection('granularity')}
+            withBorder={false}
+          >
         <div className="space-y-1">
           <span className="text-[11px] text-slate-400 block">Simulation Granularity</span>
           <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
@@ -680,6 +663,8 @@ export function Sidebar({
           <p className="text-slate-300 leading-relaxed">
             {activeRebalanceDoc.summary}
           </p>
+        </div>
+      </CollapsibleSection>
         </div>
       </CollapsibleSection>
 
