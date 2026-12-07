@@ -26,6 +26,7 @@ import {
   Clock,
   Info,
   TrendingDown,
+  Wallet,
 } from 'lucide-react';
 import { CRISIS_PRESETS, findIndexByYm } from '../engine/sp500';
 import { simulateCohort } from '../engine/simulator';
@@ -82,6 +83,20 @@ export function ReplayView({
     y: number;
   } | null>(null);
 
+  const [visibleTxTypes, setVisibleTxTypes] = useState<
+    Record<TradeTransaction['type'], boolean>
+  >({
+    buy: true,
+    sell: true,
+    expense_sell: true,
+    wait: true,
+    withdrawal: true,
+  });
+
+  const toggleTxType = (type: TradeTransaction['type']) => {
+    setVisibleTxTypes((prev) => ({ ...prev, [type]: !prev[type] }));
+  };
+
   const startIdx = useMemo(
     () => findIndexByYm(series, selectedStartYm),
     [series, selectedStartYm],
@@ -117,7 +132,10 @@ export function ReplayView({
   const transactions = cohort.transactions ?? [];
   const buyCount = transactions.filter((t) => t.type === 'buy').length;
   const sellCount = transactions.filter((t) => t.type === 'sell').length;
+  const expenseSellCount = transactions.filter((t) => t.type === 'expense_sell').length;
   const waitCount = transactions.filter((t) => t.type === 'wait').length;
+  const withdrawalCount = transactions.filter((t) => t.type === 'withdrawal').length;
+  const filteredTransactions = transactions.filter((t) => visibleTxTypes[t.type]);
 
   // Sample quarterly or every 3 months for crisp chart rendering (keep month 0 & final month)
   const chartData = useMemo(() => {
@@ -523,33 +541,92 @@ export function ReplayView({
         <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Buy &amp; Sell Transactions ({transactions.length})
+              Buy &amp; Sell Transactions ({filteredTransactions.length}
+              {filteredTransactions.length !== transactions.length
+                ? ` / ${transactions.length}`
+                : ''}
+              )
             </h5>
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-medium">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => toggleTxType('buy')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                  visibleTxTypes.buy
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                    : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                }`}
+              >
                 <ArrowDownLeft className="w-3 h-3" />
                 {buyCount} {buyCount === 1 ? 'Buy' : 'Buys'}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 font-medium">
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleTxType('sell')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                  visibleTxTypes.sell
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                    : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                }`}
+              >
                 <ArrowUpRight className="w-3 h-3" />
                 {sellCount} {sellCount === 1 ? 'Sell' : 'Sells'}
-              </span>
+              </button>
+              {expenseSellCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('expense_sell')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.expense_sell
+                      ? 'bg-orange-500/15 border-orange-500/30 text-orange-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
+                  <ArrowUpRight className="w-3 h-3" />
+                  {expenseSellCount}{' '}
+                  {expenseSellCount === 1 ? 'Expense Sell' : 'Expense Sells'}
+                </button>
+              )}
               {waitCount > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-medium">
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('wait')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.wait
+                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
                   <Clock className="w-3 h-3" />
                   {waitCount} {waitCount === 1 ? 'Wait' : 'Waits'}
-                </span>
+                </button>
+              )}
+              {withdrawalCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('withdrawal')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.withdrawal
+                      ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
+                  <Wallet className="w-3 h-3" />
+                  {withdrawalCount} {withdrawalCount === 1 ? 'Withdrawal' : 'Withdrawals'}
+                </button>
               )}
             </div>
           </div>
 
-          {transactions.length === 0 ? (
+          {filteredTransactions.length === 0 ? (
             <p className="text-xs text-slate-500 py-2">
-              No buy or sell transactions occurred under the current deployment and market-timing rules.
+              {transactions.length === 0
+                ? 'No transactions occurred under the current deployment and market-timing rules.'
+                : 'No transactions match the selected type filters.'}
             </p>
           ) : (
             <div
-              className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
+              className="max-h-72 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
               onScroll={() => hoveredTx && setHoveredTx(null)}
             >
               <table className="w-full text-left text-xs">
@@ -567,11 +644,13 @@ export function ReplayView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                  {transactions.map((tx, idx) => {
+                  {filteredTransactions.map((tx, idx) => {
                     const ndxClose =
                       nasdaqDailyByDate.get(tx.date) ?? nasdaqByYm.get(tx.ym)?.close ?? null;
                     const isBuy = tx.type === 'buy';
+                    const isExpenseSell = tx.type === 'expense_sell';
                     const isWait = tx.type === 'wait';
+                    const isWithdrawal = tx.type === 'withdrawal';
                     const eqVal = realMode ? tx.equitiesReal : tx.equitiesNominal;
                     const cashVal = realMode ? tx.cashReal : tx.cashNominal;
                     const showTooltip = (el: HTMLElement) => {
@@ -583,32 +662,52 @@ export function ReplayView({
                         y: rect.top + rect.height / 2,
                       });
                     };
+                    const acctLabelMap = {
+                      non_reg: 'Non-Reg',
+                      tfsa: 'TFSA',
+                      rrsp: 'RRSP',
+                      cash_reserve: '5-Yr Reserve',
+                    } as const;
                     return (
                       <tr
                         key={`${tx.date}-${tx.type}-${idx}`}
                         className="group/txrow hover:bg-slate-900/60"
                       >
-                        <td className="py-2 px-3">
+                        <td className="py-2 px-3 align-top">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
                               isBuy
                                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                 : isWait
                                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                  : isWithdrawal
+                                    ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                                    : isExpenseSell
+                                      ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
                             }`}
                           >
                             {isBuy ? (
                               <ArrowDownLeft className="w-3 h-3" />
                             ) : isWait ? (
                               <Clock className="w-3 h-3" />
+                            ) : isWithdrawal ? (
+                              <Wallet className="w-3 h-3" />
                             ) : (
                               <ArrowUpRight className="w-3 h-3" />
                             )}
-                            {isBuy ? 'Buy' : isWait ? 'Wait' : 'Sell'}
+                            {isBuy
+                              ? 'Buy'
+                              : isWait
+                                ? 'Wait'
+                                : isWithdrawal
+                                  ? 'Withdraw'
+                                  : isExpenseSell
+                                    ? 'Exp Sell'
+                                    : 'Sell'}
                           </span>
                         </td>
-                        <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap">
+                        <td className="py-2 px-3 align-top font-medium text-slate-200 whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             <span>{tx.date}</span>
                             <button
@@ -624,28 +723,79 @@ export function ReplayView({
                             </button>
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-slate-200">
+                        <td className="py-2 px-3 align-top text-slate-200">
                           <div className="font-medium">{tx.reason}</div>
                           {tx.detail && (
                             <div className="text-[11px] text-slate-400">
                               {tx.detail}
                             </div>
                           )}
+                          {isWithdrawal && tx.withdrawalBreakdown && (
+                            <div className="text-[11px] text-sky-200/90 mt-0.5">
+                              From:{' '}
+                              {tx.withdrawalBreakdown
+                                .map((item) => {
+                                  const gross = realMode ? item.grossReal : item.grossNominal;
+                                  const net = realMode ? item.netReal : item.netNominal;
+                                  const label = acctLabelMap[item.account];
+                                  return Math.abs(gross - net) > 1
+                                    ? `${label} ${formatCad(gross)} (net ${formatCad(net)})`
+                                    : `${label} ${formatCad(gross)}`;
+                                })
+                                .join(', ')}
+                            </div>
+                          )}
+                          {isWithdrawal && tx.remainingAccounts && (
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              Remaining: Non-Reg{' '}
+                              {formatCad(
+                                realMode
+                                  ? tx.remainingAccounts.nonRegReal
+                                  : tx.remainingAccounts.nonRegNominal,
+                                true,
+                              )}{' '}
+                              · TFSA{' '}
+                              {formatCad(
+                                realMode
+                                  ? tx.remainingAccounts.tfsaReal
+                                  : tx.remainingAccounts.tfsaNominal,
+                                true,
+                              )}{' '}
+                              · RRSP{' '}
+                              {formatCad(
+                                realMode
+                                  ? tx.remainingAccounts.rrspReal
+                                  : tx.remainingAccounts.rrspNominal,
+                                true,
+                              )}{' '}
+                              · Reserve{' '}
+                              {formatCad(
+                                realMode
+                                  ? tx.remainingAccounts.cashReserveReal
+                                  : tx.remainingAccounts.cashReserveNominal,
+                                true,
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td
-                          className={`py-2 px-3 text-right font-semibold whitespace-nowrap ${
+                          className={`py-2 px-3 align-top text-right font-semibold whitespace-nowrap ${
                             isBuy
                               ? 'text-emerald-300'
                               : isWait
                                 ? 'text-slate-500'
-                                : 'text-rose-300'
+                                : isWithdrawal
+                                  ? 'text-sky-300'
+                                  : isExpenseSell
+                                    ? 'text-orange-300'
+                                    : 'text-rose-300'
                           }`}
                         >
                           {isWait
                             ? '—'
                             : formatCad(realMode ? tx.amountReal : tx.amountNominal)}
                         </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <td className="py-2 px-3 align-top text-right whitespace-nowrap">
                           <span className="text-emerald-300">
                             {formatCad(eqVal, true)}
                           </span>

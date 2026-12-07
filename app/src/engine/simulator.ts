@@ -21,6 +21,7 @@ import type {
   SimulationParams,
   StrategyComparisonRow,
   TradeTransaction,
+  WithdrawalAccountItem,
   YearStrategyResult,
   YearStrategySummary,
 } from './types';
@@ -154,13 +155,27 @@ function rebalancePortfolio(
   };
 }
 
+function formatAccountLabel(acct: AccountType | 'cash_reserve'): string {
+  switch (acct) {
+    case 'non_reg':
+      return 'Non-Reg';
+    case 'tfsa':
+      return 'TFSA';
+    case 'rrsp':
+      return 'RRSP';
+    case 'cash_reserve':
+      return '5-Yr Reserve';
+  }
+}
+
 type TradeCallback = (
-  type: 'buy' | 'sell' | 'wait',
+  type: 'buy' | 'sell' | 'expense_sell' | 'wait' | 'withdrawal',
   amountNominal: number,
   reason: string,
   detail: string | undefined,
   equitiesAfterNominal: number,
   cashAfterNominal: number,
+  extra?: Pick<TradeTransaction, 'withdrawalBreakdown' | 'remainingAccounts'>,
 ) => void;
 
 function createInitialDipBuyAthSellState(
@@ -510,6 +525,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
   realPeak: number;
   spendingScale: number;
   canRebalance: boolean;
+  onTrade?: TradeCallback;
 }): {
   equities: number;
   cashReserve: number;
@@ -522,7 +538,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
   snapshot: MonthlySnapshot;
   depleted: boolean;
 } {
-  const { params, monthOffset, ym, close, localDrawdown, canRebalance } = input;
+  const { params, monthOffset, ym, close, localDrawdown, canRebalance, onTrade } = input;
   let {
     equities,
     cashReserve,
@@ -579,13 +595,14 @@ function applyMonthlyCashflowsAndRebalance(input: {
   let fundingSource: FundingSource = netNeededNominal === 0 ? 'cpp_oas' : 'portfolio';
   let withdrawnNominal = netNeededNominal;
   let depleted = false;
+  const withdrawalItems: WithdrawalAccountItem[] = [];
 
   const drawFromInvestable = (netAmountNominal: number): number => {
     const available = equities + undeployedCash;
     if (available <= 0.01 || netAmountNominal <= 0.01) return 0;
 
+    const eqShare = equities / available;
     let remainingNetReal = netAmountNominal / cpiFactor;
-    let totalGrossTaken = 0;
     let totalNetDelivered = 0;
 
     for (const acct of params.withdrawalOrder) {
@@ -616,15 +633,35 @@ function applyMonthlyCashflowsAndRebalance(input: {
       }
       accountBalances[acct] = Math.max(0, balNominal - grossTakenNominal);
       ytdTaxableIncomeReal += solved.taxableAddedReal;
-      totalGrossTaken += grossTakenNominal;
       totalNetDelivered += netDeliveredNominal;
       remainingNetReal = Math.max(0, remainingNetReal - solved.netReal);
-    }
 
-    if (totalGrossTaken > 0) {
-      const ratio = Math.min(1, totalGrossTaken / available);
-      equities *= 1 - ratio;
-      undeployedCash *= 1 - ratio;
+      if (grossTakenNominal > 0.01) {
+        const eqSoldNominal = Math.min(equities, grossTakenNominal * eqShare);
+        if (eqSoldNominal > 0.01) {
+          equities = Math.max(0, equities - eqSoldNominal);
+          undeployedCash += eqSoldNominal;
+          if (onTrade) {
+            const acctLabel = formatAccountLabel(acct);
+            onTrade(
+              'expense_sell',
+              eqSoldNominal,
+              `Sell for Expense (${acctLabel})`,
+              `Sold equities in ${acctLabel} to fund monthly expense withdrawal`,
+              equities,
+              undeployedCash,
+            );
+          }
+        }
+        undeployedCash = Math.max(0, undeployedCash - grossTakenNominal);
+        withdrawalItems.push({
+          account: acct,
+          grossNominal: grossTakenNominal,
+          grossReal: grossTakenNominal / cpiFactor,
+          netNominal: netDeliveredNominal,
+          netReal: netDeliveredNominal / cpiFactor,
+        });
+      }
     }
 
     return totalNetDelivered;
@@ -647,6 +684,15 @@ function applyMonthlyCashflowsAndRebalance(input: {
     if (preferCashReserve && cashReserve > 0.01) {
       const fromCash = Math.min(cashReserve, netNeededNominal);
       cashReserve -= fromCash;
+      if (fromCash > 0.01) {
+        withdrawalItems.push({
+          account: 'cash_reserve',
+          grossNominal: fromCash,
+          grossReal: fromCash / cpiFactor,
+          netNominal: fromCash,
+          netReal: fromCash / cpiFactor,
+        });
+      }
       const remainder = netNeededNominal - fromCash;
       if (remainder > 0.01) {
         const fromPort = drawFromInvestable(remainder);
@@ -667,6 +713,15 @@ function applyMonthlyCashflowsAndRebalance(input: {
         if (cashReserve > 0.01) {
           const fromCash = Math.min(cashReserve, remainder);
           cashReserve -= fromCash;
+          if (fromCash > 0.01) {
+            withdrawalItems.push({
+              account: 'cash_reserve',
+              grossNominal: fromCash,
+              grossReal: fromCash / cpiFactor,
+              netNominal: fromCash,
+              netReal: fromCash / cpiFactor,
+            });
+          }
           withdrawnNominal = fromPort + fromCash;
           fundingSource = fromPort > 0.01 ? 'mixed' : 'cash_reserve';
           if (withdrawnNominal + 1 < netNeededNominal) {
@@ -683,6 +738,34 @@ function applyMonthlyCashflowsAndRebalance(input: {
         fundingSource = 'portfolio';
       }
     }
+  }
+
+  if (onTrade && withdrawalItems.length > 0) {
+    const totalGrossNominal = withdrawalItems.reduce(
+      (sum, item) => sum + item.grossNominal,
+      0,
+    );
+    onTrade(
+      'withdrawal',
+      totalGrossNominal,
+      'Expense Withdrawal',
+      undefined,
+      equities,
+      undeployedCash,
+      {
+        withdrawalBreakdown: withdrawalItems,
+        remainingAccounts: {
+          nonRegNominal: accountBalances.non_reg,
+          tfsaNominal: accountBalances.tfsa,
+          rrspNominal: accountBalances.rrsp,
+          cashReserveNominal: cashReserve,
+          nonRegReal: accountBalances.non_reg / cpiFactor,
+          tfsaReal: accountBalances.tfsa / cpiFactor,
+          rrspReal: accountBalances.rrsp / cpiFactor,
+          cashReserveReal: cashReserve / cpiFactor,
+        },
+      },
+    );
   }
 
   // 5. Optional Cash Reserve Refill when market is healthy (Dynamic Bucket mode)
@@ -1120,6 +1203,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     realPeak,
     spendingScale,
     canRebalance,
+    onTrade,
   });
 
   return {
@@ -1335,6 +1419,7 @@ function simulateCohortDaily(
           detail,
           equitiesAfterNominal,
           cashAfterNominal,
+          extra,
         ) => {
           if (type !== 'wait' && amountNominal <= 0.01) return;
           transactions.push({
@@ -1350,6 +1435,7 @@ function simulateCohortDaily(
             sp500Close: day.close,
             reason,
             ...(detail ? { detail } : {}),
+            ...(extra ?? {}),
           });
         }
       : undefined;
@@ -1609,6 +1695,7 @@ function simulateCohortDaily(
         realPeak,
         spendingScale,
         canRebalance: canRebalanceMonthEnd,
+        onTrade: recordDailyTrade,
       });
 
       equities = cashflowOut.equities;
@@ -1823,7 +1910,7 @@ export function simulateCohort(
       params,
       nasdaqLookup,
       onTrade: transactions
-        ? (type, amountNominal, reason, detail, equitiesAfterNominal, cashAfterNominal) => {
+        ? (type, amountNominal, reason, detail, equitiesAfterNominal, cashAfterNominal, extra) => {
             if (type !== 'wait' && amountNominal <= 0.01) return;
             transactions.push({
               type,
@@ -1838,6 +1925,7 @@ export function simulateCohort(
               sp500Close: point.close,
               reason,
               ...(detail ? { detail } : {}),
+              ...(extra ?? {}),
             });
           }
         : undefined,

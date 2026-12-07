@@ -1006,7 +1006,9 @@ describe('S&P 500 Simulation Engine', () => {
       spDaily,
       { recordTransactions: true, nasdaqLookup },
     );
-    const waitTxs = allCashWaitRes.transactions ?? [];
+    const waitTxs = (allCashWaitRes.transactions ?? []).filter(
+      (t) => t.type !== 'withdrawal',
+    );
     expect(waitTxs.length).toBeGreaterThanOrEqual(2);
     expect(waitTxs[0].type).toBe('wait');
     expect(waitTxs[0].reason).toContain('Wait Window Started');
@@ -1014,6 +1016,45 @@ describe('S&P 500 Simulation Engine', () => {
     expect(waitTxs[0].detail).toContain('2007-10-09');
     expect(waitTxs[1].type).toBe('buy');
     expect(waitTxs[1].reason).toContain('Re-Entry');
+
+    // Expense withdrawals and separate sell-for-expense rows are recorded with per-account breakdown & remaining balances
+    const withdrawals = (allCashWaitRes.transactions ?? []).filter(
+      (t) => t.type === 'withdrawal',
+    );
+    expect(withdrawals.length).toBe(36);
+    expect(withdrawals[0].withdrawalBreakdown?.length).toBeGreaterThanOrEqual(1);
+    expect(withdrawals[0].remainingAccounts).toBeDefined();
+
+    // When invested 100% in equities, funding an expense emits a separate 'sell' row naming the account
+    const eqSellRes = simulateCohort(
+      series,
+      idx2007,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 1,
+        equityTargetPct: 1,
+        cashReserveCad: 0,
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'buy_and_hold',
+        withdrawalStrategy: 'fixed',
+        withdrawalOrder: ['non_reg', 'rrsp', 'tfsa'],
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true, nasdaqLookup },
+    );
+    const eqSells = (eqSellRes.transactions ?? []).filter(
+      (t) => t.type === 'expense_sell' && t.reason.includes('Sell for Expense (Non-Reg)'),
+    );
+    expect(eqSells.length).toBe(12);
+    const eqWithdrawals = (eqSellRes.transactions ?? []).filter(
+      (t) => t.type === 'withdrawal',
+    );
+    expect(eqWithdrawals.length).toBe(12);
+    expect(eqWithdrawals[0].withdrawalBreakdown?.[0].account).toBe('non_reg');
+    expect(eqWithdrawals[0].remainingAccounts?.nonRegNominal).toBeLessThan(
+      eqSellRes.snapshots[0].nonRegNominal,
+    );
   });
 
   it('buildDeploymentGridEntries evaluates current sliders first, deduplicates, and evaluates grid entries with paramsPatch', () => {

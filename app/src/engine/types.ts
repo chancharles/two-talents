@@ -182,8 +182,27 @@ export interface MonthlySnapshot {
   portfolioRealDrawdown: number;
 }
 
+export interface WithdrawalAccountItem {
+  account: AccountType | 'cash_reserve';
+  grossNominal: number;
+  grossReal: number;
+  netNominal: number;
+  netReal: number;
+}
+
+export interface RemainingAccountBalances {
+  nonRegNominal: number;
+  tfsaNominal: number;
+  rrspNominal: number;
+  cashReserveNominal: number;
+  nonRegReal: number;
+  tfsaReal: number;
+  rrspReal: number;
+  cashReserveReal: number;
+}
+
 export interface TradeTransaction {
-  type: 'buy' | 'sell' | 'wait';
+  type: 'buy' | 'sell' | 'expense_sell' | 'wait' | 'withdrawal';
   date: string;
   ym: string;
   amountNominal: number;
@@ -195,6 +214,8 @@ export interface TradeTransaction {
   sp500Close: number;
   reason: string;
   detail?: string;
+  withdrawalBreakdown?: WithdrawalAccountItem[];
+  remainingAccounts?: RemainingAccountBalances;
 }
 
 export interface CohortResult {

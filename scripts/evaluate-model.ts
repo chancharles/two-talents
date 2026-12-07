@@ -43,6 +43,7 @@ function main(): void {
   let startOverride: string | undefined;
   let includeGauntlet = false;
   let includeYearly = false;
+  let includeWithdrawals = true;
   let jsonOutput = false;
 
   for (let i = 0; i < args.length; i += 1) {
@@ -54,6 +55,8 @@ function main(): void {
       includeGauntlet = true;
     } else if (arg === '--yearly') {
       includeYearly = true;
+    } else if (arg === '--no-withdrawals') {
+      includeWithdrawals = false;
     } else if (arg === '--json') {
       jsonOutput = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -66,6 +69,7 @@ function main(): void {
           '  --start YYYY-MM   Override Era Replay start month',
           '  --gauntlet        Also run full Historical Gauntlet (1928+ cohorts)',
           '  --yearly          Print yearly portfolio snapshots',
+          '  --no-withdrawals  Hide monthly expense withdrawal rows',
           '  --json            Output machine-readable JSON',
         ].join('\n'),
       );
@@ -187,13 +191,31 @@ function main(): void {
     );
   }
 
-  const txs = cohort.transactions ?? [];
+  const txs = (cohort.transactions ?? []).filter(
+    (tx) =>
+      includeWithdrawals ||
+      (tx.type !== 'withdrawal' && tx.type !== 'expense_sell'),
+  );
   console.log('');
   console.log(`--- Transactions (${txs.length}) ---`);
   for (const tx of txs) {
     const amt = tx.type === 'wait' ? '—' : formatCad(tx.amountReal);
+    const tag =
+      tx.type === 'withdrawal'
+        ? 'WDRW'
+        : tx.type === 'expense_sell'
+          ? 'ESEL'
+          : tx.type.toUpperCase().padEnd(4);
+    let extraText = '';
+    if (tx.type === 'withdrawal' && tx.withdrawalBreakdown && tx.remainingAccounts) {
+      const fromStr = tx.withdrawalBreakdown
+        .map((i) => `${i.account} ${formatCad(i.grossReal)}`)
+        .join(', ');
+      const rem = tx.remainingAccounts;
+      extraText = ` — From: ${fromStr} | Rem: NR ${formatCad(rem.nonRegReal)}, TFSA ${formatCad(rem.tfsaReal)}, RRSP ${formatCad(rem.rrspReal)}, Res ${formatCad(rem.cashReserveReal)}`;
+    }
     console.log(
-      `[${tx.type.toUpperCase().padEnd(4)}] ${tx.date} | ${amt.padStart(8)} | Eq ${formatCad(tx.equitiesReal)} / Cash ${formatCad(tx.cashReal)} | ${tx.reason}${tx.detail ? ` — ${tx.detail}` : ''}`,
+      `[${tag}] ${tx.date} | ${amt.padStart(8)} | Eq ${formatCad(tx.equitiesReal)} / Cash ${formatCad(tx.cashReal)} | ${tx.reason}${tx.detail ? ` — ${tx.detail}` : ''}${extraText}`,
     );
   }
 
