@@ -19,6 +19,7 @@ import {
   evaluateGridEntry,
   evaluateStrategiesForYear,
   getAvailableStartYears,
+  getStartingInvestableCad,
   sortDepletedResults,
   sortSurvivingResults,
 } from '../engine/simulator';
@@ -30,6 +31,11 @@ import type {
   YearStrategyResult,
 } from '../engine/types';
 import { formatCad, formatPct } from '../utils/format';
+import {
+  clearSavedGridSearch,
+  loadSavedGridSearch,
+  saveGridSearch,
+} from '../utils/storage';
 
 interface StrategyOptimizerModalProps {
   open: boolean;
@@ -70,14 +76,61 @@ export function StrategyOptimizerModal({
   onApplyAndReplay,
 }: StrategyOptimizerModalProps) {
   const availableYears = useMemo(() => getAvailableStartYears(series), [series]);
-  const [selectedYear, setSelectedYear] = useState<number>(() =>
-    resolveInitialYear(selectedStartYm, availableYears),
+  const [initialSaved] = useState(() => loadSavedGridSearch());
+  const [selectedYear, setSelectedYear] = useState<number>(() => {
+    if (initialSaved && availableYears.includes(initialSaved.year)) {
+      return initialSaved.year;
+    }
+    return resolveInitialYear(selectedStartYm, availableYears);
+  });
+
+  type GridRunState = {
+    status: 'idle' | 'running' | 'stopped' | 'done';
+    year: number;
+    evaluated: number;
+    total: number;
+    survivedCount: number;
+    elapsedMs: number;
+    survivingTop: YearStrategyResult[];
+    depletedTop: YearStrategyResult[];
+    runParams: SimulationParams | null;
+    savedAt: string;
+  };
+
+  const [gridState, setGridState] = useState<GridRunState>(() =>
+    initialSaved
+      ? {
+          status: initialSaved.status,
+          year: initialSaved.year,
+          evaluated: initialSaved.evaluated,
+          total: initialSaved.total,
+          survivedCount: initialSaved.survivedCount,
+          elapsedMs: initialSaved.elapsedMs,
+          survivingTop: initialSaved.survivingTop,
+          depletedTop: initialSaved.depletedTop,
+          runParams: initialSaved.runParams,
+          savedAt: initialSaved.savedAt,
+        }
+      : {
+          status: 'idle',
+          year: selectedYear,
+          evaluated: 0,
+          total: 0,
+          survivedCount: 0,
+          elapsedMs: 0,
+          survivingTop: [],
+          depletedTop: [],
+          runParams: null,
+          savedAt: '',
+        },
   );
 
   useEffect(() => {
     if (!open) return;
-    setSelectedYear(resolveInitialYear(selectedStartYm, availableYears));
-  }, [open, selectedStartYm, availableYears]);
+    if (gridState.status === 'idle') {
+      setSelectedYear(resolveInitialYear(selectedStartYm, availableYears));
+    }
+  }, [open, selectedStartYm, availableYears, gridState.status]);
 
   useEffect(() => {
     if (!open) return;
@@ -106,26 +159,6 @@ export function StrategyOptimizerModal({
     return buildDeploymentGridEntries(params, selectedYear);
   }, [open, params, selectedYear]);
 
-  type GridRunState = {
-    status: 'idle' | 'running' | 'stopped' | 'done';
-    evaluated: number;
-    total: number;
-    survivedCount: number;
-    elapsedMs: number;
-    survivingTop: YearStrategyResult[];
-    depletedTop: YearStrategyResult[];
-  };
-
-  const [gridState, setGridState] = useState<GridRunState>({
-    status: 'idle',
-    evaluated: 0,
-    total: 0,
-    survivedCount: 0,
-    elapsedMs: 0,
-    survivingTop: [],
-    depletedTop: [],
-  });
-
   const abortRef = useRef(false);
   const timerRef = useRef<number | null>(null);
 
@@ -135,9 +168,29 @@ export function StrategyOptimizerModal({
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    setGridState((prev) =>
-      prev.status === 'running' ? { ...prev, status: 'stopped' } : prev,
-    );
+    setGridState((prev) => {
+      if (prev.status !== 'running') return prev;
+      const savedAt = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const next: GridRunState = { ...prev, status: 'stopped', savedAt };
+      if (next.evaluated > 0 && next.runParams) {
+        saveGridSearch({
+          year: next.year,
+          status: 'stopped',
+          evaluated: next.evaluated,
+          total: next.total,
+          survivedCount: next.survivedCount,
+          elapsedMs: next.elapsedMs,
+          survivingTop: next.survivingTop,
+          depletedTop: next.depletedTop,
+          runParams: next.runParams,
+          savedAt,
+        });
+      }
+      return next;
+    });
   }, []);
 
   const resetToBaseline = useCallback(() => {
@@ -146,20 +199,27 @@ export function StrategyOptimizerModal({
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    clearSavedGridSearch();
     setGridState({
       status: 'idle',
+      year: selectedYear,
       evaluated: 0,
       total: 0,
       survivedCount: 0,
       elapsedMs: 0,
       survivingTop: [],
       depletedTop: [],
+      runParams: null,
+      savedAt: '',
     });
-  }, []);
+  }, [selectedYear]);
 
+  // If the user closes the modal or switches year while running, pause & save progress
   useEffect(() => {
-    resetToBaseline();
-  }, [open, selectedYear, params, resetToBaseline]);
+    if ((!open || selectedYear !== gridState.year) && gridState.status === 'running') {
+      stopGridSearch();
+    }
+  }, [open, selectedYear, gridState.year, gridState.status, stopGridSearch]);
 
   useEffect(() => {
     return () => {
@@ -179,21 +239,29 @@ export function StrategyOptimizerModal({
     }
 
     const total = gridEntries.length;
+    const runYear = selectedYear;
+    const runParamsSnapshot: SimulationParams = {
+      ...params,
+      withdrawalOrder: [...params.withdrawalOrder],
+    };
     const startTime = performance.now();
     let idx = 0;
     let survivedCount = 0;
-    let survivingTop: YearStrategyResult[] = [];
-    let depletedTop: YearStrategyResult[] = [];
+    const survivingTop: YearStrategyResult[] = [];
+    const depletedTop: YearStrategyResult[] = [];
     let lastUiUpdate = 0;
 
     setGridState({
       status: 'running',
+      year: runYear,
       evaluated: 0,
       total,
       survivedCount: 0,
       elapsedMs: 0,
       survivingTop: [],
       depletedTop: [],
+      runParams: runParamsSnapshot,
+      savedAt: '',
     });
 
     const stepChunk = () => {
@@ -204,8 +272,8 @@ export function StrategyOptimizerModal({
       while (idx < total && performance.now() - chunkStart < 25) {
         const res = evaluateGridEntry(
           series,
-          selectedYear,
-          params,
+          runYear,
+          runParamsSnapshot,
           gridEntries[idx],
           dailySeries,
           nasdaqLookup,
@@ -236,15 +304,43 @@ export function StrategyOptimizerModal({
       const finished = idx >= total;
       if (finished || foundNewBest || now - lastUiUpdate >= 100) {
         lastUiUpdate = now;
+        const elapsedMs = now - startTime;
+        const savedAt = finished
+          ? new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '';
+        const snapSurviving = [...survivingTop];
+        const snapDepleted = [...depletedTop];
+
         setGridState({
           status: finished ? 'done' : 'running',
+          year: runYear,
           evaluated: idx,
           total,
           survivedCount,
-          elapsedMs: now - startTime,
-          survivingTop: [...survivingTop],
-          depletedTop: [...depletedTop],
+          elapsedMs,
+          survivingTop: snapSurviving,
+          depletedTop: snapDepleted,
+          runParams: runParamsSnapshot,
+          savedAt,
         });
+
+        if (finished) {
+          saveGridSearch({
+            year: runYear,
+            status: 'done',
+            evaluated: idx,
+            total,
+            survivedCount,
+            elapsedMs,
+            survivingTop: snapSurviving,
+            depletedTop: snapDepleted,
+            runParams: runParamsSnapshot,
+            savedAt,
+          });
+        }
       }
 
       if (!finished && !abortRef.current) {
@@ -259,7 +355,7 @@ export function StrategyOptimizerModal({
 
   if (!open || !baselineSummary) return null;
 
-  const isGridActive = gridState.status !== 'idle';
+  const isGridActive = gridState.status !== 'idle' && gridState.year === selectedYear;
   const summary = isGridActive
     ? {
         ...baselineSummary,
@@ -502,6 +598,40 @@ export function StrategyOptimizerModal({
                       style={{ width: `${pct}%` }}
                     />
                   </div>
+                  {gridState.runParams && (() => {
+                    const rp = gridState.runParams;
+                    const rpTotal = getStartingInvestableCad(rp) + rp.cashReserveCad;
+                    const settingsChanged =
+                      getStartingInvestableCad(rp) !== getStartingInvestableCad(params) ||
+                      rp.cashReserveCad !== params.cashReserveCad ||
+                      rp.annualSpendingCad !== params.annualSpendingCad ||
+                      rp.horizonYears !== params.horizonYears ||
+                      rp.inflationRate !== params.inflationRate ||
+                      rp.simulationGranularity !== params.simulationGranularity ||
+                      rp.withdrawalStrategy !== params.withdrawalStrategy ||
+                      rp.cashReserveMode !== params.cashReserveMode ||
+                      rp.currentEquityPct !== params.currentEquityPct ||
+                      rp.nasdaqEquityPct !== params.nasdaqEquityPct;
+                    return (
+                      <div className="pt-1 border-t border-slate-800/70 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1.5">
+                        <span>
+                          <strong className="text-slate-300">
+                            Saved Run Parameters{gridState.savedAt ? ` (${gridState.savedAt})` : ''}:
+                          </strong>{' '}
+                          {formatCad(rpTotal, true)} wealth · {formatCad(rp.annualSpendingCad, true)}/yr · {rp.horizonYears}y ·{' '}
+                          {rp.simulationGranularity} · {rp.withdrawalStrategy} ·{' '}
+                          {Math.round(rp.currentEquityPct * 100)}% current eq ·{' '}
+                          {Math.round((1 - rp.nasdaqEquityPct) * 100)}/{Math.round(rp.nasdaqEquityPct * 100)} S&amp;P/NDX ·{' '}
+                          {rp.province} {rp.filingStatus}
+                        </span>
+                        {settingsChanged && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                            Sidebar settings changed since this run
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })()}
