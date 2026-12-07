@@ -151,7 +151,7 @@ export function Sidebar({
           {/* 0. Baseline Profile & Settings (collapsed by default) */}
           <CollapsibleSection
             title="Baseline Profile & Settings"
-            badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'} · ${params.simulationGranularity === 'daily' ? 'By Day' : 'By Month'}`}
+            badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'}`}
             isOpen={openSections.granularity}
             onToggle={() => toggleSection('granularity')}
             withBorder={false}
