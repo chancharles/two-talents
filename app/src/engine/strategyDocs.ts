@@ -130,7 +130,7 @@ export const MARKET_TIMING_STRATEGY_DOCS: Record<MarketTimingStrategy, SimpleDoc
     title: 'Sell -N% ATH → Timed Re-Entry',
     tagline: 'Sell all equities on a configurable ATH drop; buy back up to Target Allocation after N months.',
     summary:
-      'Monitors drawdown from the selected index peak. Whenever it drops by your chosen trigger (default -10%), sells 100% of equities into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back up to your Target Equity Allocation in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). Re-arms once the index recovers above the trigger threshold.',
+      'Monitors drawdown from the selected index peak. Whenever it drops by your chosen trigger (default -10%), sells 100% of equities into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back up to your Target Equity Allocation in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). The sell trigger is paused during both the wait window and all buy-back spread tranches, so a downturn mid-buy-back will not interrupt or re-sell before the spread finishes. Once the final tranche completes, All-Time High mode re-arms after the index recovers above the -N% threshold, whereas Peak Since Entry resets the reference peak to that final re-entry close and re-arms immediately.',
   },
   dip_buy_ath_sell: {
     title: 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%)',
