@@ -313,6 +313,50 @@ export function Sidebar({
           />
         </div>
 
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] text-slate-400 truncate">Other Income (CAD/yr)</span>
+              <div className="relative group/otherinc inline-flex items-center">
+                <button
+                  type="button"
+                  className="text-slate-400 hover:text-emerald-300 focus:text-emerald-300 focus:outline-none cursor-help"
+                  aria-label="About Other Income (DB / Company Pension)"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 group-hover/otherinc:opacity-100 group-focus-within/otherinc:opacity-100 transition-opacity duration-150 fixed sm:absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl bg-slate-900 border border-slate-700 p-3 shadow-2xl text-[11px] text-slate-200 leading-relaxed"
+                >
+                  <div className="font-semibold text-sky-300 mb-1">
+                    Defined Benefit / Company Pension
+                  </div>
+                  Enter annual pension or other guaranteed income in today&apos;s CAD. It is{' '}
+                  <strong className="text-slate-100">indexed to inflation</strong> each year,
+                  treated as <strong className="text-slate-100">100% taxable ordinary income</strong>{' '}
+                  (fills bottom tax brackets first; split 50/50 for Couple), and subtracted from
+                  expenses starting in the selected year.
+                </div>
+              </div>
+            </div>
+            <NumberField
+              label=""
+              value={params.otherIncomeAnnualCad}
+              max={200_000}
+              step={2_000}
+              onChange={(v) => update('otherIncomeAnnualCad', v)}
+            />
+          </div>
+          <NumberField
+            label="Other Income Start Yr"
+            value={params.otherIncomeStartYear}
+            max={35}
+            step={1}
+            onChange={(v) => update('otherIncomeStartYear', v)}
+          />
+        </div>
+
         <NumberField
           label="USD / CAD FX"
           value={params.fxUsdToCad}
@@ -334,8 +378,8 @@ export function Sidebar({
             <strong className="text-slate-200">TFSA</strong> is 0%.
           </div>
           <div>
-            <span className="font-semibold text-sky-300">CPP/OAS &amp; Start Year:</span>{' '}
-            Annual government pension in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in the selected year.
+            <span className="font-semibold text-sky-300">CPP/OAS &amp; Other Income:</span>{' '}
+            Annual government &amp; DB/company pension income in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in each selected year.
           </div>
         </div>
       </CollapsibleSection>
@@ -379,501 +423,6 @@ export function Sidebar({
           step={25_000}
           onChange={(v) => update('cashReserveCad', v)}
         />
-        {(() => {
-          const cashStartLocked = isCashStartStrategy(params);
-          return (
-            <div className="space-y-1">
-              <NumberField
-                label="Non-Reg Unrealized Gain (%)"
-                value={
-                  cashStartLocked
-                    ? 0
-                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
-                }
-                max={100}
-                step={5}
-                disabled={cashStartLocked}
-                onChange={(v) =>
-                  update(
-                    'nonRegUnrealizedGainPct',
-                    Math.max(0, Math.min(1, v / 100)),
-                  )
-                }
-              />
-              <p className="text-[10px] text-slate-400 leading-snug">
-                {cashStartLocked
-                  ? 'Locked to 0% because the selected deployment/timing strategy starts from cash.'
-                  : '0% if starting from cash; higher if holding appreciated stocks.'}
-              </p>
-            </div>
-          );
-        })()}
-      </CollapsibleSection>
-
-      {/* 2. Runway, Spending & Inflation */}
-      <CollapsibleSection
-        title="Runway, Spending & Inflation"
-        badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
-        isOpen={openSections.spending}
-        onToggle={() => toggleSection('spending')}
-      >
-        <SliderField
-          label="Annual Expenses (Today's CAD)"
-          display={formatCad(params.annualSpendingCad)}
-          min={0}
-          max={150_000}
-          step={2_500}
-          value={params.annualSpendingCad}
-          onChange={(v) => update('annualSpendingCad', v)}
-        />
-        <SliderField
-          label="Annual Inflation Rate"
-          display={formatPct(params.inflationRate, 1)}
-          min={0.01}
-          max={0.08}
-          step={0.005}
-          value={params.inflationRate}
-          onChange={(v) => update('inflationRate', v)}
-        />
-        <NumberField
-          label="Runway (Years)"
-          value={params.horizonYears}
-          max={60}
-          step={5}
-          onChange={(v) => update('horizonYears', v)}
-        />
-      </CollapsibleSection>
-
-      {/* 3. Asset Allocation & Return Assumptions */}
-      <CollapsibleSection
-        title="Allocation & Return Modeling"
-        badge={`${Math.round(params.equityTargetPct * 100)}/${Math.round((1 - params.equityTargetPct) * 100)}`}
-        isOpen={openSections.allocation}
-        onToggle={() => toggleSection('allocation')}
-      >
-        <SliderField
-          label={`Target Equity / Fixed Income`}
-          display={`${Math.round(params.equityTargetPct * 100)}% / ${Math.round((1 - params.equityTargetPct) * 100)}%`}
-          min={0.2}
-          max={1.0}
-          step={0.05}
-          value={params.equityTargetPct}
-          onChange={(v) => update('equityTargetPct', v)}
-        />
-
-        <SliderField
-          label="Equity Index Split (S&P / NASDAQ)"
-          display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
-          min={0}
-          max={1}
-          step={0.05}
-          value={params.nasdaqEquityPct}
-          onChange={(v) => update('nasdaqEquityPct', v)}
-        />
-
-        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex gap-2 items-start">
-          <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-          <span>
-            <strong>Price-Only Index Caveat:</strong> <code>data/sp500.json</code> (<code>^GSPC</code>) and <code>data/nasdaq.json</code> (<code>^IXIC</code>) are price-only (exclude dividends). Add an annual dividend yield below to model total equity returns. NASDAQ blend applies from 1971-02 onward.
-          </span>
-        </div>
-
-        <SliderField
-          label="S&P 500 Dividend Yield"
-          display={formatPct(params.dividendYield, 2)}
-          min={0}
-          max={0.05}
-          step={0.002}
-          value={params.dividendYield}
-          onChange={(v) => update('dividendYield', v)}
-        />
-
-        <SliderField
-          label="NASDAQ Dividend Yield"
-          display={formatPct(params.nasdaqDividendYield, 2)}
-          min={0}
-          max={0.05}
-          step={0.002}
-          value={params.nasdaqDividendYield}
-          onChange={(v) => update('nasdaqDividendYield', v)}
-        />
-        <div className="grid grid-cols-3 gap-2">
-          <NumberField
-            label="Bond %"
-            value={Number((params.bondYield * 100).toFixed(1))}
-            max={10}
-            step={0.5}
-            onChange={(v) => update('bondYield', v / 100)}
-          />
-          <NumberField
-            label="Cash %"
-            value={Number((params.cashYield * 100).toFixed(1))}
-            max={10}
-            step={0.5}
-            onChange={(v) => update('cashYield', v / 100)}
-          />
-          <NumberField
-            label="MER %"
-            value={Number((params.mer * 100).toFixed(2))}
-            max={2}
-            step={0.05}
-            onChange={(v) => update('mer', v / 100)}
-          />
-        </div>
-
-        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
-          <div>
-            <span className="font-semibold text-amber-300">Bond %:</span>{' '}
-            Annual nominal return assumed for the Fixed Income / Bond sleeve, compounded each period (net of MER).
-          </div>
-          <div>
-            <span className="font-semibold text-emerald-300">MER %:</span>{' '}
-            Annual Management Expense Ratio deducted continuously (<code className="text-slate-200">MER / 12</code> per month) from both Equity and Bond sleeves (not cash).
-          </div>
-        </div>
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">Rebalance</span>
-          <select
-            value={params.rebalanceMode}
-            onChange={(e) =>
-              update('rebalanceMode', e.target.value as RebalanceMode)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="annual">Annual</option>
-            <option value="threshold">5% Drift Band</option>
-            <option value="none">None</option>
-          </select>
-        </label>
-
-        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1">
-          <div className="font-semibold text-amber-300">
-            Rebalance ({activeRebalanceDoc.title}):
-          </div>
-          <p className="text-slate-300 leading-relaxed">
-            {activeRebalanceDoc.summary}
-          </p>
-        </div>
-      </CollapsibleSection>
-
-      {/* 4. Deployment Strategy */}
-      <CollapsibleSection
-        title="Deployment Strategy"
-        isOpen={openSections.deployment}
-        onToggle={() => toggleSection('deployment')}
-      >
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">Capital Deployment</span>
-          <select
-            value={params.deploymentStrategy}
-            disabled={isDipBuyAthSell}
-            onChange={(e) =>
-              update('deploymentStrategy', e.target.value as DeploymentStrategy)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <option value="lump_sum">Lump Sum (100% Day 1)</option>
-            <option value="all_cash">100% Cash (Day 1)</option>
-            <option value="dca">Time-Based DCA (Monthly Tranches)</option>
-            <option value="drawdown_tranches">
-              DCA + Dip Acceleration (-10/-20/-30%)
-            </option>
-            <option value="glidepath">
-              Rising Equity Glidepath ({Math.round(params.glidepathStartEquity * 100)}% → Target)
-            </option>
-          </select>
-          {isDipBuyAthSell && (
-            <p className="text-[11px] text-amber-300/90 leading-snug">
-              Entry timing is controlled by the active Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%) rule.
-            </p>
-          )}
-        </label>
-
-        {!isDipBuyAthSell &&
-          (params.deploymentStrategy === 'dca' ||
-            params.deploymentStrategy === 'drawdown_tranches') && (
-          <SliderField
-            label={
-              params.deploymentStrategy === 'dca'
-                ? 'DCA Window'
-                : 'Dip-Accel Window (Max Months)'
-            }
-            display={`${params.dcaMonths} mos`}
-            min={6}
-            max={48}
-            step={6}
-            value={params.dcaMonths}
-            onChange={(v) => update('dcaMonths', v)}
-          />
-        )}
-
-        {!isDipBuyAthSell && params.deploymentStrategy === 'drawdown_tranches' && (
-          <SliderField
-            label="Initial Equity Investment"
-            display={`${Math.round(params.drawdownTranchesInitialPct * 100)}%`}
-            min={0}
-            max={1}
-            step={0.05}
-            value={params.drawdownTranchesInitialPct}
-            onChange={(v) => update('drawdownTranchesInitialPct', v)}
-          />
-        )}
-
-        {!isDipBuyAthSell && params.deploymentStrategy === 'glidepath' && (() => {
-          const totalSteps = Math.max(
-            1,
-            (params.glidepathYears * 12) / Math.max(1, params.glidepathStepMonths),
-          );
-          const stepPct =
-            ((params.equityTargetPct - params.glidepathStartEquity) * 100) /
-            totalSteps;
-          const sign = stepPct >= 0 ? '+' : '';
-          return (
-            <div className="space-y-2.5 pt-1">
-              <SliderField
-                label="Starting Equity %"
-                display={`${Math.round(params.glidepathStartEquity * 100)}%`}
-                min={0}
-                max={1}
-                step={0.05}
-                value={params.glidepathStartEquity}
-                onChange={(v) => update('glidepathStartEquity', v)}
-              />
-              <SliderField
-                label="Glidepath Duration"
-                display={`${params.glidepathYears} ${params.glidepathYears === 1 ? 'yr' : 'yrs'}`}
-                min={1}
-                max={20}
-                step={1}
-                value={params.glidepathYears}
-                onChange={(v) => update('glidepathYears', v)}
-              />
-              <SliderField
-                label="Step Frequency"
-                display={formatGlidepathStep(params.glidepathStepMonths)}
-                min={1}
-                max={12}
-                step={1}
-                value={params.glidepathStepMonths}
-                onChange={(v) => update('glidepathStepMonths', v)}
-              />
-              <p className="text-[11px] text-slate-400 leading-snug">
-                Shifts {sign}
-                {stepPct.toFixed(1)}% per step from{' '}
-                {Math.round(params.glidepathStartEquity * 100)}% →{' '}
-                {Math.round(params.equityTargetPct * 100)}% over{' '}
-                {params.glidepathYears}{' '}
-                {params.glidepathYears === 1 ? 'yr' : 'yrs'} (every{' '}
-                {params.glidepathStepMonths}{' '}
-                {params.glidepathStepMonths === 1 ? 'mo' : 'mos'}).
-              </p>
-            </div>
-          );
-        })()}
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">Market Timing / Exit Rule</span>
-          <select
-            value={params.marketTimingStrategy}
-            onChange={(e) =>
-              update('marketTimingStrategy', e.target.value as MarketTimingStrategy)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="buy_and_hold">Stay Invested (Buy &amp; Hold)</option>
-            <option value="drawdown_exit">
-              Sell at -{Math.round(params.drawdownExitDropPct * 100)}% ATH → Buy Back
-            </option>
-            <option value="dip_buy_ath_sell">
-              Buy Dips (-15/-30/-40%) → Sell ATH (+15/+30/+40%)
-            </option>
-          </select>
-        </label>
-
-        <div className="space-y-1">
-          <span className="text-xs text-slate-300 block">ATH Trigger Index</span>
-          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
-            {(['sp500', 'nasdaq'] as AthTriggerIndex[]).map((idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => update('athTriggerIndex', idx)}
-                className={`py-1 rounded-md font-medium transition cursor-pointer ${
-                  params.athTriggerIndex === idx
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {idx === 'sp500' ? 'S&P 500' : 'NASDAQ'}
-              </button>
-            ))}
-          </div>
-          <p className="text-[10px] text-slate-400 leading-snug">
-            Index used for ATH Drawdown Exit and Dip Buy → ATH Sell triggers (NASDAQ from 1971-02 onward; S&amp;P 500 fallback earlier).
-          </p>
-        </div>
-
-        <div className="space-y-1">
-          <span className="text-xs text-slate-300 block">Peak Reference</span>
-          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
-            {(
-              [
-                { value: 'ath', label: 'All-Time High' },
-                { value: 'local_peak', label: 'Peak Since Entry' },
-              ] as Array<{ value: DrawdownReference; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => update('drawdownReference', opt.value)}
-                className={`py-1 rounded-md font-medium transition cursor-pointer ${
-                  params.drawdownReference === opt.value
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[10px] text-slate-400 leading-snug">
-            Peak Since Entry measures drops from the highest close since retirement start or last re-entry (so post-bubble crashes like 2007–08 NASDAQ still trigger).
-          </p>
-        </div>
-
-        {params.marketTimingStrategy === 'drawdown_exit' && (
-          <div className="space-y-2.5 pt-1">
-            <SliderField
-              label="Sell Trigger (Drop from ATH)"
-              display={`-${Math.round(params.drawdownExitDropPct * 100)}%`}
-              min={0.05}
-              max={0.5}
-              step={0.05}
-              value={params.drawdownExitDropPct}
-              onChange={(v) => update('drawdownExitDropPct', v)}
-            />
-            <SliderField
-              label="Buy-Back Wait Window"
-              display={`${params.drawdownExitReentryMonths} ${params.drawdownExitReentryMonths === 1 ? 'mo' : 'mos'}`}
-              min={1}
-              max={36}
-              step={1}
-              value={params.drawdownExitReentryMonths}
-              onChange={(v) => update('drawdownExitReentryMonths', v)}
-            />
-            <SliderField
-              label="Buy-Back Spread"
-              display={
-                params.drawdownExitSpreadMonths === 1
-                  ? '1 mo (Lump Sum)'
-                  : `${params.drawdownExitSpreadMonths} mos`
-              }
-              min={1}
-              max={24}
-              step={1}
-              value={params.drawdownExitSpreadMonths}
-              onChange={(v) => update('drawdownExitSpreadMonths', v)}
-            />
-          </div>
-        )}
-
-        {/* Live Deployment Strategy Explanation */}
-        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
-          <div>
-            <div className="font-semibold text-violet-300">
-              {isDipBuyAthSell
-                ? 'Entry Controlled by Market Timing'
-                : activeDeploymentDoc.title}
-            </div>
-            <div className="text-slate-400 mt-0.5">
-              {isDipBuyAthSell
-                ? 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%) overrides Capital Deployment.'
-                : activeDeploymentDoc.tagline}
-            </div>
-          </div>
-          {!isDipBuyAthSell && (
-            <p className="text-slate-300 leading-relaxed">
-              {activeDeploymentDoc.summary}
-            </p>
-          )}
-          <div className="pt-1.5 border-t border-slate-800/80 text-slate-300 leading-relaxed">
-            <span className="font-semibold text-sky-300">
-              Market Timing ({activeMarketTimingDoc.title}):
-            </span>{' '}
-            {activeMarketTimingDoc.summary}
-          </div>
-        </div>
-      </CollapsibleSection>
-
-      {/* 5. Drawdown Strategy */}
-      <CollapsibleSection
-        title="Drawdown Strategy"
-        isOpen={openSections.drawdown}
-        onToggle={() => toggleSection('drawdown')}
-      >
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">Withdrawal Rule</span>
-          <select
-            value={params.withdrawalStrategy}
-            onChange={(e) =>
-              update('withdrawalStrategy', e.target.value as WithdrawalStrategy)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="fixed">Fixed Inflation-Adjusted Spending</option>
-            <option value="cash_bucket">
-              5-Yr Cash-Bucket Volatility Shield
-            </option>
-            <option value="guardrails">
-              Dynamic Guardrails (-15% in Bear Markets)
-            </option>
-            <option value="cash_bucket_guardrails">
-              Cash-Bucket Shield + Dynamic Guardrails
-            </option>
-          </select>
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-300">5-Yr Reserve Role</span>
-          <select
-            value={params.cashReserveMode}
-            onChange={(e) =>
-              update('cashReserveMode', e.target.value as CashReserveMode)
-            }
-            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-          >
-            <option value="dynamic_bucket">Dynamic Bucket</option>
-            <option value="spend_first">Spend First (Yr 1–5)</option>
-          </select>
-        </label>
-
-        {/* Live Withdrawal Strategy Explanation */}
-        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="font-semibold text-emerald-300">
-                {activeWithdrawalDoc.title}
-              </div>
-              <div className="text-slate-400 mt-0.5">
-                {activeWithdrawalDoc.tagline}
-              </div>
-            </div>
-          </div>
-          <ul className="space-y-1 text-slate-300 list-disc pl-3.5">
-            {activeWithdrawalDoc.howItWorks.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          <div className="pt-1.5 border-t border-slate-800/80 text-slate-400">
-            <span className="font-semibold text-sky-300">
-              Reserve ({activeReserveDoc.title}):
-            </span>{' '}
-            {activeReserveDoc.tagline}
-          </div>
-        </div>
 
         {/* Account Withdrawal Order (Drag to Reorder) */}
         <div className="space-y-1.5 pt-1">
@@ -960,6 +509,513 @@ export function Sidebar({
                 </div>
               );
             })}
+          </div>
+        </div>
+      </CollapsibleSection>
+
+      {/* 2. Runway, Spending & Inflation */}
+      <CollapsibleSection
+        title="Runway, Spending & Inflation"
+        badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
+        isOpen={openSections.spending}
+        onToggle={() => toggleSection('spending')}
+      >
+        <SliderField
+          label="Annual Expenses (Today's CAD)"
+          display={formatCad(params.annualSpendingCad)}
+          min={0}
+          max={150_000}
+          step={2_500}
+          value={params.annualSpendingCad}
+          onChange={(v) => update('annualSpendingCad', v)}
+        />
+        <SliderField
+          label="Annual Inflation Rate"
+          display={formatPct(params.inflationRate, 1)}
+          min={0.01}
+          max={0.08}
+          step={0.005}
+          value={params.inflationRate}
+          onChange={(v) => update('inflationRate', v)}
+        />
+        <NumberField
+          label="Runway (Years)"
+          value={params.horizonYears}
+          max={60}
+          step={5}
+          onChange={(v) => update('horizonYears', v)}
+        />
+      </CollapsibleSection>
+
+      {/* 3. Asset Allocation & Return Assumptions */}
+      <CollapsibleSection
+        title="Allocation & Return Modeling"
+        badge={`${Math.round((1 - params.nasdaqEquityPct) * 100)}/${Math.round(params.nasdaqEquityPct * 100)} S&P/NDX`}
+        isOpen={openSections.allocation}
+        onToggle={() => toggleSection('allocation')}
+      >
+        <SliderField
+          label="Equity Index Split (S&P / NASDAQ)"
+          display={`${Math.round((1 - params.nasdaqEquityPct) * 100)}% S&P / ${Math.round(params.nasdaqEquityPct * 100)}% NDX`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.nasdaqEquityPct}
+          onChange={(v) => update('nasdaqEquityPct', v)}
+        />
+
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex gap-2 items-start">
+          <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+          <span>
+            <strong>Price-Only Index Caveat:</strong> <code>data/sp500.json</code> (<code>^GSPC</code>) and <code>data/nasdaq.json</code> (<code>^IXIC</code>) are price-only (exclude dividends). Add an annual dividend yield below to model total equity returns. NASDAQ blend applies from 1971-02 onward.
+          </span>
+        </div>
+
+        <SliderField
+          label="S&P 500 Dividend Yield"
+          display={formatPct(params.dividendYield, 2)}
+          min={0}
+          max={0.05}
+          step={0.002}
+          value={params.dividendYield}
+          onChange={(v) => update('dividendYield', v)}
+        />
+
+        <SliderField
+          label="NASDAQ Dividend Yield"
+          display={formatPct(params.nasdaqDividendYield, 2)}
+          min={0}
+          max={0.05}
+          step={0.002}
+          value={params.nasdaqDividendYield}
+          onChange={(v) => update('nasdaqDividendYield', v)}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <NumberField
+            label="Cash %"
+            value={Number((params.cashYield * 100).toFixed(1))}
+            max={10}
+            step={0.5}
+            onChange={(v) => update('cashYield', v / 100)}
+          />
+          <NumberField
+            label="MER %"
+            value={Number((params.mer * 100).toFixed(2))}
+            max={2}
+            step={0.05}
+            onChange={(v) => update('mer', v / 100)}
+          />
+        </div>
+
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="font-semibold text-amber-300">Cash %:</span>{' '}
+            Annual nominal yield earned on both Portfolio Cash (non-equity sleeve) and the 5-Yr Cash Reserve (no MER deducted).
+          </div>
+          <div>
+            <span className="font-semibold text-emerald-300">MER %:</span>{' '}
+            Annual Management Expense Ratio deducted continuously (<code className="text-slate-200">MER / 12</code> per month) from the Equity sleeve.
+          </div>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">Rebalance</span>
+          <select
+            value={params.rebalanceMode}
+            onChange={(e) =>
+              update('rebalanceMode', e.target.value as RebalanceMode)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="annual">Annual</option>
+            <option value="threshold">5% Drift Band</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1">
+          <div className="font-semibold text-amber-300">
+            Rebalance ({activeRebalanceDoc.title}):
+          </div>
+          <p className="text-slate-300 leading-relaxed">
+            {activeRebalanceDoc.summary}
+          </p>
+        </div>
+      </CollapsibleSection>
+
+      {/* 4. Deployment Strategy */}
+      <CollapsibleSection
+        title="Deployment Strategy"
+        badge={`${Math.round(params.currentEquityPct * 100)}% → ${Math.round(params.equityTargetPct * 100)}%`}
+        isOpen={openSections.deployment}
+        onToggle={() => toggleSection('deployment')}
+      >
+        <SliderField
+          label="Current Allocation (Equity / Cash)"
+          display={`${Math.round(params.currentEquityPct * 100)}% Eq / ${Math.round((1 - params.currentEquityPct) * 100)}% Cash`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.currentEquityPct}
+          onChange={(v) => update('currentEquityPct', v)}
+        />
+
+        {(() => {
+          const cashStartLocked = isCashStartStrategy(params);
+          return (
+            <div className="space-y-1">
+              <NumberField
+                label="Non-Reg Unrealized Gain (%)"
+                value={
+                  cashStartLocked
+                    ? 0
+                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
+                }
+                max={100}
+                step={5}
+                disabled={cashStartLocked}
+                onChange={(v) =>
+                  update(
+                    'nonRegUnrealizedGainPct',
+                    Math.max(0, Math.min(1, v / 100)),
+                  )
+                }
+              />
+              <p className="text-[10px] text-slate-400 leading-snug">
+                {cashStartLocked
+                  ? 'Locked to 0% because Current Allocation is 0% equity (starting from cash).'
+                  : '0% if starting from cash; higher if holding appreciated stocks.'}
+              </p>
+            </div>
+          );
+        })()}
+
+        <SliderField
+          label="Target Equity Allocation (Equity / Cash)"
+          display={`${Math.round(params.equityTargetPct * 100)}% Eq / ${Math.round((1 - params.equityTargetPct) * 100)}% Cash`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.equityTargetPct}
+          onChange={(v) => update('equityTargetPct', v)}
+        />
+
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">Capital Deployment</span>
+          <select
+            value={params.deploymentStrategy}
+            disabled={isDipBuyAthSell}
+            onChange={(e) =>
+              update('deploymentStrategy', e.target.value as DeploymentStrategy)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="lump_sum">Lump Sum to Target Allocation (Day 1)</option>
+            <option value="all_cash">Hold Current Allocation (Stay Put)</option>
+            <option value="dca">Time-Based DCA to Target Allocation</option>
+            <option value="drawdown_tranches">
+              DCA + Dip Acceleration to Target Allocation
+            </option>
+            <option value="glidepath">
+              Rising Equity Glidepath ({Math.round(params.day1EquityPct * 100)}% → {Math.round(params.equityTargetPct * 100)}%)
+            </option>
+          </select>
+          {isDipBuyAthSell && (
+            <p className="text-[11px] text-amber-300/90 leading-snug">
+              Entry timing is controlled by the active Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%) rule.
+            </p>
+          )}
+        </label>
+
+        {!isDipBuyAthSell &&
+          (params.deploymentStrategy === 'dca' ||
+            params.deploymentStrategy === 'drawdown_tranches' ||
+            params.deploymentStrategy === 'glidepath') && (() => {
+            const deltaPct = Math.round(
+              (params.day1EquityPct - params.currentEquityPct) * 100,
+            );
+            return (
+              <div className="space-y-1">
+                <SliderField
+                  label="Day 1 Equity Allocation"
+                  display={`${Math.round(params.day1EquityPct * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={params.day1EquityPct}
+                  onChange={(v) => update('day1EquityPct', v)}
+                />
+                {deltaPct !== 0 && (
+                  <p className="text-[10px] text-slate-400 leading-snug">
+                    {deltaPct > 0
+                      ? `Buys +${deltaPct}% into equities on Day 1 from Current Allocation.`
+                      : `Sells ${Math.abs(deltaPct)}% of equities into cash on Day 1 from Current Allocation.`}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
+        {!isDipBuyAthSell &&
+          (params.deploymentStrategy === 'dca' ||
+            params.deploymentStrategy === 'drawdown_tranches') && (
+          <SliderField
+            label={
+              params.deploymentStrategy === 'dca'
+                ? 'DCA Window'
+                : 'Dip-Accel Window (Max Months)'
+            }
+            display={`${params.dcaMonths} mos`}
+            min={6}
+            max={48}
+            step={6}
+            value={params.dcaMonths}
+            onChange={(v) => update('dcaMonths', v)}
+          />
+        )}
+
+        {!isDipBuyAthSell && params.deploymentStrategy === 'glidepath' && (() => {
+          const totalSteps = Math.max(
+            1,
+            (params.glidepathYears * 12) / Math.max(1, params.glidepathStepMonths),
+          );
+          const stepPct =
+            ((params.equityTargetPct - params.day1EquityPct) * 100) /
+            totalSteps;
+          const sign = stepPct >= 0 ? '+' : '';
+          return (
+            <div className="space-y-2.5 pt-1">
+              <SliderField
+                label="Glidepath Duration"
+                display={`${params.glidepathYears} ${params.glidepathYears === 1 ? 'yr' : 'yrs'}`}
+                min={1}
+                max={20}
+                step={1}
+                value={params.glidepathYears}
+                onChange={(v) => update('glidepathYears', v)}
+              />
+              <SliderField
+                label="Step Frequency"
+                display={formatGlidepathStep(params.glidepathStepMonths)}
+                min={1}
+                max={12}
+                step={1}
+                value={params.glidepathStepMonths}
+                onChange={(v) => update('glidepathStepMonths', v)}
+              />
+              <p className="text-[11px] text-slate-400 leading-snug">
+                Shifts {sign}
+                {stepPct.toFixed(1)}% per step from{' '}
+                {Math.round(params.day1EquityPct * 100)}% →{' '}
+                {Math.round(params.equityTargetPct * 100)}% over{' '}
+                {params.glidepathYears}{' '}
+                {params.glidepathYears === 1 ? 'yr' : 'yrs'} (every{' '}
+                {params.glidepathStepMonths}{' '}
+                {params.glidepathStepMonths === 1 ? 'mo' : 'mos'}).
+              </p>
+            </div>
+          );
+        })()}
+
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">Market Timing / Exit Rule</span>
+          <select
+            value={params.marketTimingStrategy}
+            onChange={(e) =>
+              update('marketTimingStrategy', e.target.value as MarketTimingStrategy)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="buy_and_hold">Stay Invested (Buy &amp; Hold)</option>
+            <option value="drawdown_exit">
+              Sell at -{Math.round(params.drawdownExitDropPct * 100)}% ATH → Buy Back
+            </option>
+            <option value="dip_buy_ath_sell">
+              Buy Dips (-15/-30/-40%) → Sell ATH (+15/+30/+40%)
+            </option>
+          </select>
+        </label>
+
+        {params.marketTimingStrategy === 'drawdown_exit' && (
+          <div className="space-y-2.5 pt-1">
+            <SliderField
+              label="Sell Trigger (Drop from ATH)"
+              display={`-${Math.round(params.drawdownExitDropPct * 100)}%`}
+              min={0.05}
+              max={0.5}
+              step={0.05}
+              value={params.drawdownExitDropPct}
+              onChange={(v) => update('drawdownExitDropPct', v)}
+            />
+            <SliderField
+              label="Buy-Back Wait Window"
+              display={`${params.drawdownExitReentryMonths} ${params.drawdownExitReentryMonths === 1 ? 'mo' : 'mos'}`}
+              min={1}
+              max={36}
+              step={1}
+              value={params.drawdownExitReentryMonths}
+              onChange={(v) => update('drawdownExitReentryMonths', v)}
+            />
+            <SliderField
+              label="Buy-Back Spread"
+              display={
+                params.drawdownExitSpreadMonths === 1
+                  ? '1 mo (Lump Sum)'
+                  : `${params.drawdownExitSpreadMonths} mos`
+              }
+              min={1}
+              max={24}
+              step={1}
+              value={params.drawdownExitSpreadMonths}
+              onChange={(v) => update('drawdownExitSpreadMonths', v)}
+            />
+          </div>
+        )}
+
+        {/* Live Deployment Strategy Explanation */}
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
+          <div>
+            <div className="font-semibold text-violet-300">
+              {isDipBuyAthSell
+                ? 'Entry Controlled by Market Timing'
+                : activeDeploymentDoc.title}
+            </div>
+            <div className="text-slate-400 mt-0.5">
+              {isDipBuyAthSell
+                ? 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%) overrides Capital Deployment.'
+                : activeDeploymentDoc.tagline}
+            </div>
+          </div>
+          {!isDipBuyAthSell && (
+            <p className="text-slate-300 leading-relaxed">
+              {activeDeploymentDoc.summary}
+            </p>
+          )}
+          <div className="pt-1.5 border-t border-slate-800/80 text-slate-300 leading-relaxed">
+            <span className="font-semibold text-sky-300">
+              Market Timing ({activeMarketTimingDoc.title}):
+            </span>{' '}
+            {activeMarketTimingDoc.summary}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <span className="text-xs text-slate-300 block">ATH Trigger Index</span>
+          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
+            {(['sp500', 'nasdaq'] as AthTriggerIndex[]).map((idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => update('athTriggerIndex', idx)}
+                className={`py-1 rounded-md font-medium transition cursor-pointer ${
+                  params.athTriggerIndex === idx
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {idx === 'sp500' ? 'S&P 500' : 'NASDAQ'}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Index used for ATH Drawdown Exit and Dip Buy → ATH Sell triggers (NASDAQ from 1971-02 onward; S&amp;P 500 fallback earlier).
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <span className="text-xs text-slate-300 block">Peak Reference</span>
+          <div className="grid grid-cols-2 rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-xs">
+            {(
+              [
+                { value: 'ath', label: 'All-Time High' },
+                { value: 'local_peak', label: 'Peak Since Entry' },
+              ] as Array<{ value: DrawdownReference; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => update('drawdownReference', opt.value)}
+                className={`py-1 rounded-md font-medium transition cursor-pointer ${
+                  params.drawdownReference === opt.value
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Peak Since Entry measures drops from the highest close since retirement start or last re-entry (so post-bubble crashes like 2007–08 NASDAQ still trigger).
+          </p>
+        </div>
+      </CollapsibleSection>
+
+      {/* 5. Drawdown Strategy */}
+      <CollapsibleSection
+        title="Drawdown Strategy"
+        isOpen={openSections.drawdown}
+        onToggle={() => toggleSection('drawdown')}
+      >
+
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">Withdrawal Rule</span>
+          <select
+            value={params.withdrawalStrategy}
+            onChange={(e) =>
+              update('withdrawalStrategy', e.target.value as WithdrawalStrategy)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="fixed">Fixed Inflation-Adjusted Spending</option>
+            <option value="cash_bucket">
+              5-Yr Cash-Bucket Volatility Shield
+            </option>
+            <option value="guardrails">
+              Dynamic Guardrails (-15% in Bear Markets)
+            </option>
+            <option value="cash_bucket_guardrails">
+              Cash-Bucket Shield + Dynamic Guardrails
+            </option>
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-300">5-Yr Reserve Role</span>
+          <select
+            value={params.cashReserveMode}
+            onChange={(e) =>
+              update('cashReserveMode', e.target.value as CashReserveMode)
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="dynamic_bucket">Dynamic Bucket</option>
+            <option value="spend_first">Spend First (Yr 1–5)</option>
+          </select>
+        </label>
+
+        {/* Live Withdrawal Strategy Explanation */}
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-semibold text-emerald-300">
+                {activeWithdrawalDoc.title}
+              </div>
+              <div className="text-slate-400 mt-0.5">
+                {activeWithdrawalDoc.tagline}
+              </div>
+            </div>
+          </div>
+          <ul className="space-y-1 text-slate-300 list-disc pl-3.5">
+            {activeWithdrawalDoc.howItWorks.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <div className="pt-1.5 border-t border-slate-800/80 text-slate-400">
+            <span className="font-semibold text-sky-300">
+              Reserve ({activeReserveDoc.title}):
+            </span>{' '}
+            {activeReserveDoc.tagline}
           </div>
         </div>
       </CollapsibleSection>

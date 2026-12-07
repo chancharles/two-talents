@@ -112,13 +112,15 @@ export interface SimulationParams {
   nonRegUnrealizedGainPct: number;
   cppOasAnnualCad: number;
   cppOasStartYear: number;
+  otherIncomeAnnualCad: number;
+  otherIncomeStartYear: number;
 
   // Portfolio & Returns
+  currentEquityPct: number;
   equityTargetPct: number;
   nasdaqEquityPct: number;
   dividendYield: number;
   nasdaqDividendYield: number;
-  bondYield: number;
   cashYield: number;
   mer: number;
   rebalanceMode: RebalanceMode;
@@ -126,8 +128,7 @@ export interface SimulationParams {
   // Strategy Controls
   deploymentStrategy: DeploymentStrategy;
   dcaMonths: number;
-  drawdownTranchesInitialPct: number;
-  glidepathStartEquity: number;
+  day1EquityPct: number;
   glidepathYears: number;
   glidepathStepMonths: number;
   withdrawalStrategy: WithdrawalStrategy;
@@ -156,7 +157,6 @@ export interface MonthlySnapshot {
   yearNumber: number;
   ym: string;
   equitiesNominal: number;
-  bondsNominal: number;
   cashReserveNominal: number;
   undeployedCashNominal: number;
   totalNominal: number;
@@ -165,7 +165,6 @@ export interface MonthlySnapshot {
   rrspNominal: number;
   annualExpenseNominal: number;
   equitiesReal: number;
-  bondsReal: number;
   cashReserveReal: number;
   undeployedCashReal: number;
   totalReal: number;

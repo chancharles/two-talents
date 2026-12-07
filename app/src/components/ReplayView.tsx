@@ -13,7 +13,6 @@ import {
 type SeriesKey =
   | 'cashReserve'
   | 'undeployedCash'
-  | 'bonds'
   | 'equities'
   | 'nonReg'
   | 'tfsa'
@@ -63,7 +62,6 @@ export function ReplayView({
   const [visibleSeries, setVisibleSeries] = useState<Record<SeriesKey, boolean>>({
     cashReserve: true,
     undeployedCash: true,
-    bonds: true,
     equities: true,
     nonReg: true,
     tfsa: true,
@@ -118,7 +116,6 @@ export function ReplayView({
       ym: string;
       yearLabel: string;
       equities: number;
-      bonds: number;
       cashReserve: number;
       undeployedCash: number;
       total: number;
@@ -156,7 +153,6 @@ export function ReplayView({
         ym: s.ym,
         yearLabel: `Yr ${(s.monthIndex / 12).toFixed(0)}`,
         equities: Math.round(realMode ? s.equitiesReal : s.equitiesNominal),
-        bonds: Math.round(realMode ? s.bondsReal : s.bondsNominal),
         cashReserve: Math.round(realMode ? s.cashReserveReal : s.cashReserveNominal),
         undeployedCash: Math.round(
           realMode ? s.undeployedCashReal : s.undeployedCashNominal,
@@ -341,8 +337,7 @@ export function ReplayView({
           {(
             [
               { key: 'cashReserve', label: '5-Yr Cash Reserve', color: '#38bdf8' },
-              { key: 'undeployedCash', label: 'Undeployed Cash', color: '#a78bfa' },
-              { key: 'bonds', label: 'Fixed Income / Bonds', color: '#fbbf24' },
+              { key: 'undeployedCash', label: 'Cash / Fixed Income', color: '#a78bfa' },
               {
                 key: 'equities',
                 label:
@@ -431,27 +426,13 @@ export function ReplayView({
                 type="monotone"
                 dataKey="undeployedCash"
                 stackId="1"
-                name="Undeployed / Out-of-Market Cash"
+                name="Cash / Fixed Income"
                 stroke="#a78bfa"
                 strokeOpacity={visibleSeries.undeployedCash ? 1 : 0}
                 fill="#7c3aed"
                 fillOpacity={visibleSeries.undeployedCash ? 0.3 : 0}
                 activeDot={visibleSeries.undeployedCash ? { r: 4 } : false}
                 tooltipType={visibleSeries.undeployedCash ? undefined : 'none'}
-                isAnimationActive={false}
-              />
-              <Area
-                yAxisId="left"
-                type="monotone"
-                dataKey="bonds"
-                stackId="1"
-                name="Fixed Income / Bonds"
-                stroke="#fbbf24"
-                strokeOpacity={visibleSeries.bonds ? 1 : 0}
-                fill="#d97706"
-                fillOpacity={visibleSeries.bonds ? 0.3 : 0}
-                activeDot={visibleSeries.bonds ? { r: 4 } : false}
-                tooltipType={visibleSeries.bonds ? undefined : 'none'}
                 isAnimationActive={false}
               />
               <Area

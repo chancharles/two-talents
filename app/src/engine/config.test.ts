@@ -48,11 +48,23 @@ describe('simulation.config.json loader & validator', () => {
     };
     expect(() => parseSimulationParams(badReentry)).toThrow(/drawdownExitReentryMonths/);
 
-    const badInitialPct = {
+    const badDay1Pct = {
       ...INITIAL_SIMULATION_PARAMS,
-      drawdownTranchesInitialPct: Number.NaN,
+      day1EquityPct: Number.NaN,
     };
-    expect(() => parseSimulationParams(badInitialPct)).toThrow(/drawdownTranchesInitialPct/);
+    expect(() => parseSimulationParams(badDay1Pct)).toThrow(/day1EquityPct/);
+
+    const badCurrentPct = {
+      ...INITIAL_SIMULATION_PARAMS,
+      currentEquityPct: Number.NaN,
+    };
+    expect(() => parseSimulationParams(badCurrentPct)).toThrow(/currentEquityPct/);
+
+    const badOtherIncome = {
+      ...INITIAL_SIMULATION_PARAMS,
+      otherIncomeAnnualCad: Number.NaN,
+    };
+    expect(() => parseSimulationParams(badOtherIncome)).toThrow(/otherIncomeAnnualCad/);
 
     const badGlidepathStep = {
       ...INITIAL_SIMULATION_PARAMS,

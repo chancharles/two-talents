@@ -88,34 +88,34 @@ export const CASH_RESERVE_MODE_DOCS: Record<CashReserveMode, SimpleDoc> = {
 
 export const DEPLOYMENT_STRATEGY_DOCS: Record<DeploymentStrategy, SimpleDoc> = {
   lump_sum: {
-    title: 'Lump Sum (Day 1)',
-    tagline: '100% invested immediately at target allocation.',
+    title: 'Lump Sum to Target Allocation (Day 1)',
+    tagline: 'Immediately adjust from Current Allocation to Target Equity % on Day 1.',
     summary:
-      'Buys 100% at Month 0 (January month-end YYYY-01 in the Historical Gauntlet, or the selected start month-end in Era Replay), with the first monthly market return accruing in the following month. Highest historical median wealth, with greater sensitivity to an immediate Year-1 crash.',
+      'Buys or sells on Day 1 (Month 0) to reach your Target Equity / Cash split immediately, with the first market return accruing in the following month. Highest historical median wealth, with greater sensitivity to an immediate Year-1 crash.',
   },
   all_cash: {
-    title: '100% Cash (Day 1)',
-    tagline: 'Keep 100% of the investable pool in cash earning cash yield.',
+    title: 'Hold Current Allocation (Stay Put)',
+    tagline: 'Sit on your Current Allocation until an exit or market-timing rule fires.',
     summary:
-      'Starts with 100% of your investable portfolio in cash on Day 1 instead of buying equities or bonds. Under Stay Invested (Buy & Hold), it remains in cash as an all-cash baseline; when paired with Sell at -X% ATH → Buy Back, it waits in cash until a market drop triggers the wait/buy-back cycle.',
+      'Holds your starting Current Allocation (Equity / Cash) untouched with no Day 1 trades or automatic rebalancing. Under Stay Invested (Buy & Hold), it stays put; when paired with Sell at -X% ATH → Buy Back, it holds until a market drop triggers the exit/buy-back cycle up to your Target Allocation.',
   },
   dca: {
-    title: 'Time-Based DCA',
-    tagline: 'Phase equity slice in evenly over N months.',
+    title: 'Time-Based DCA to Target Allocation',
+    tagline: 'Adjust to Day 1 Equity Allocation, then phase evenly to Target Equity % over N months.',
     summary:
-      'Fixed income is invested on Day 1 while the equity slice sits in cash and deploys in equal monthly tranches over your chosen DCA window (e.g., 24 months).',
+      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation, then phases the remaining gap to your Target Equity Allocation in equal monthly tranches over your chosen DCA window (e.g., 24 months), holding non-equity funds in Cash.',
   },
   drawdown_tranches: {
-    title: 'DCA + Dip Acceleration',
-    tagline: 'Configurable upfront equity (default 40%); smooth monthly DCA over N mos + accelerate on dips.',
+    title: 'DCA + Dip Acceleration to Target Allocation',
+    tagline: 'Adjust to Day 1 Equity Allocation (default 40%); DCA to Target + accelerate on dips.',
     summary:
-      'Invests your configured initial equity share (default 40%) on Day 1 and phases the remaining equity allocation in smoothly each month over your chosen window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
+      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation (default 40%) and phases the remaining gap to Target Equity % smoothly each month over your chosen window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
   },
   glidepath: {
-    title: 'Rising Equity Glidepath',
-    tagline: 'Start defensive (default 40% equities / 60% bonds), step up linearly to target equity % over N yrs.',
+    title: 'Rising Equity Glidepath (Day 1 → Target)',
+    tagline: 'Start at Day 1 Equity Allocation (default 40%), step up linearly to Target Equity % over N yrs.',
     summary:
-      'Invests 100% of your investable portfolio on Day 1 at your chosen starting equity % (default 40% equities / 60% bonds), then linearly shifts bonds into equities toward your target equity % over the glidepath duration (default 10 years, e.g. +3.5%/yr from 40% → 75%). Shifts occur automatically at your configured step frequency (default every 12 months / annually; configurable from monthly to annually), suppressing early Sequence of Returns Risk.',
+      'Adjusts on Day 1 to your Day 1 Equity Allocation (default 40% equities / 60% cash), then linearly shifts Cash into Equities toward your Target Equity % over the glidepath duration (default 10 years, e.g. +3.5%/yr from 40% → 75%). Shifts occur automatically at your configured step frequency (monthly to annually), suppressing early Sequence of Returns Risk.',
   },
 };
 
@@ -124,39 +124,39 @@ export const MARKET_TIMING_STRATEGY_DOCS: Record<MarketTimingStrategy, SimpleDoc
     title: 'Stay Invested (Buy & Hold)',
     tagline: 'Remain invested through market drawdowns and follow your allocation rules.',
     summary:
-      'Never exits equities or bonds based on S&P 500 drawdown. Relies on your withdrawal rule, cash reserve, and rebalancing to weather bear markets.',
+      'Never exits equities based on index drawdown. Relies on your withdrawal rule, 5-year cash reserve, and rebalancing to weather bear markets.',
   },
   drawdown_exit: {
     title: 'Sell -N% ATH → Timed Re-Entry',
-    tagline: 'Sell all equities and bonds on a configurable ATH drop; buy back after N months (lump sum or spread).',
+    tagline: 'Sell all equities on a configurable ATH drop; buy back up to Target Allocation after N months.',
     summary:
-      'Monitors the S&P 500 drawdown from its all-time high. Whenever it drops by your chosen trigger (default -10% below ATH), sells 100% of equities and bonds into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). Re-arms once the S&P 500 recovers above the trigger threshold.',
+      'Monitors drawdown from the selected index peak. Whenever it drops by your chosen trigger (default -10%), sells 100% of equities into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back up to your Target Equity Allocation in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). Re-arms once the index recovers above the trigger threshold.',
   },
   dip_buy_ath_sell: {
     title: 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%)',
-    tagline: 'Sit in cash; buy S&P 500 crashes in tranches and take profit above prior ATH.',
+    tagline: 'Hold cash; buy crashes in tranches up to Target Allocation and take profit above prior peak.',
     summary:
-      'Starts in cash earning cash yield. Invests 20% of starting cycle cash at -15% from ATH, 40% at -30%, and the remaining 40% at -40% (moving into your target Equity/Bond split). On recovery above the pre-dip ATH, sells 20% of the invested balance at +15%, 30% at +30%, and everything at +40%. A partial sell followed by a new -15% drop starts a fresh buy cycle from the new ATH.',
+      'Invests 20% of deployable cash at -15% from peak, 40% at -30%, and the remaining amount at -40% up to your Target Equity Allocation. On recovery above the pre-dip peak, sells 20% of equities at +15%, 30% at +30%, and everything at +40%. A partial sell followed by a new -15% drop starts a fresh buy cycle from the new peak.',
   },
 };
 
 export const REBALANCE_MODE_DOCS: Record<RebalanceMode, SimpleDoc> = {
   annual: {
     title: 'Annual Rebalance',
-    tagline: 'Reset Equities / Bonds back to target once every 12 months.',
+    tagline: 'Reset Equities / Cash back to Target Allocation once every 12 months.',
     summary:
-      'At the end of every 12th month, trims whichever sleeve grew overweight and buys the underweight sleeve to restore your target Equity / Fixed Income split (e.g., 75/25). Does not touch your 5-year cash reserve.',
+      'At the end of every 12th month, trims whichever sleeve grew overweight and buys the underweight sleeve to restore your Target Equity / Cash split (e.g., 75/25). Does not touch your 5-year cash reserve.',
   },
   threshold: {
     title: '5% Drift Band',
-    tagline: 'Rebalance whenever equity weight drifts > ±5% from target.',
+    tagline: 'Rebalance whenever equity weight drifts > ±5% from Target Allocation.',
     summary:
-      'Checks your active Equities / Bonds ratio each month and immediately rebalances back to your target split whenever equity weight drifts more than 5 percentage points above or below target.',
+      'Checks your active Equities / Cash ratio each month and immediately rebalances back to your Target Equity % whenever equity weight drifts more than 5 percentage points above or below target.',
   },
   none: {
     title: 'No Rebalancing',
-    tagline: 'Let Equities and Bonds drift freely with market returns.',
+    tagline: 'Let Equities and Cash drift freely with market returns.',
     summary:
-      'Never shifts money between Equities and Bonds after initial deployment. During long bull markets, equity weight naturally climbs above your initial target.',
+      'Never shifts money between Equities and Cash after initial deployment. During long bull markets, equity weight naturally climbs above your initial target.',
   },
 };

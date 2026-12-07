@@ -217,23 +217,23 @@ export function StrategyGuideModal({
                       <div className="space-y-2 pt-2 border-t border-slate-800/80">
                         <div className="space-y-1">
                           <div className="flex justify-between text-[11px]">
-                            <span className="text-slate-300">Starting Equity %</span>
+                            <span className="text-slate-300">Day 1 Equity Allocation</span>
                             <span className="font-semibold text-violet-300">
-                              {Math.round(params.glidepathStartEquity * 100)}%
+                              {Math.round(params.day1EquityPct * 100)}%
                             </span>
                           </div>
                           <RangeSlider
                             min={0}
                             max={1}
                             step={0.05}
-                            value={params.glidepathStartEquity}
+                            value={params.day1EquityPct}
                             onChange={(value) =>
                               onChangeParams({
                                 ...params,
-                                glidepathStartEquity: value,
+                                day1EquityPct: value,
                               })
                             }
-                            ariaLabel="Starting Equity %"
+                            ariaLabel="Day 1 Equity Allocation"
                             accentClassName="accent-violet-500"
                           />
                         </div>
