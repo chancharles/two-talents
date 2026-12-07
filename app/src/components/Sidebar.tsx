@@ -309,9 +309,9 @@ export function Sidebar({
         withBorder={false}
       >
         <div className="pl-2.5 border-l border-slate-800/80 space-y-3">
-          {/* 0. Baseline Profile & Settings (collapsed by default) */}
+          {/* 0. Profile & Settings (collapsed by default) */}
           <CollapsibleSection
-            title="Baseline Profile & Settings"
+            title="Profile & Settings"
             badge={`${params.province} · ${params.filingStatus === 'couple' ? 'Couple' : 'Single'}`}
             isOpen={openSections.granularity}
             onToggle={() => toggleSection('granularity')}
@@ -440,67 +440,6 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <NumberField
-            label="CPP/OAS (CAD/yr)"
-            value={params.cppOasAnnualCad}
-            max={50_000}
-            step={2_000}
-            onChange={(v) => update('cppOasAnnualCad', v)}
-          />
-          <NumberField
-            label="CPP/OAS Start Yr"
-            value={params.cppOasStartYear}
-            max={35}
-            step={1}
-            onChange={(v) => update('cppOasStartYear', v)}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="space-y-1">
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-slate-400 truncate">Other Income (CAD/yr)</span>
-              <div className="relative group/otherinc inline-flex items-center">
-                <button
-                  type="button"
-                  className="text-slate-400 hover:text-emerald-300 focus:text-emerald-300 focus:outline-none cursor-help"
-                  aria-label="About Other Income (DB / Company Pension)"
-                >
-                  <Info className="w-3.5 h-3.5" />
-                </button>
-                <div
-                  role="tooltip"
-                  className="pointer-events-none opacity-0 group-hover/otherinc:opacity-100 group-focus-within/otherinc:opacity-100 transition-opacity duration-150 fixed sm:absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl bg-slate-900 border border-slate-700 p-3 shadow-2xl text-[11px] text-slate-200 leading-relaxed"
-                >
-                  <div className="font-semibold text-sky-300 mb-1">
-                    Defined Benefit / Company Pension
-                  </div>
-                  Enter annual pension or other guaranteed income in today&apos;s CAD. It is{' '}
-                  <strong className="text-slate-100">indexed to inflation</strong> each year,
-                  treated as <strong className="text-slate-100">100% taxable ordinary income</strong>{' '}
-                  (fills bottom tax brackets first; split 50/50 for Couple), and subtracted from
-                  expenses starting in the selected year.
-                </div>
-              </div>
-            </div>
-            <NumberField
-              label=""
-              value={params.otherIncomeAnnualCad}
-              max={200_000}
-              step={2_000}
-              onChange={(v) => update('otherIncomeAnnualCad', v)}
-            />
-          </div>
-          <NumberField
-            label="Other Income Start Yr"
-            value={params.otherIncomeStartYear}
-            max={35}
-            step={1}
-            onChange={(v) => update('otherIncomeStartYear', v)}
-          />
-        </div>
-
         <NumberField
           label="USD / CAD FX"
           value={params.fxUsdToCad}
@@ -520,10 +459,6 @@ export function Sidebar({
             Non-Reg gains above starting cost basis are taxed at 50% inclusion on withdrawal;{' '}
             <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
             <strong className="text-slate-200">TFSA</strong> is 0%.
-          </div>
-          <div>
-            <span className="font-semibold text-sky-300">CPP/OAS &amp; Other Income:</span>{' '}
-            Annual government &amp; DB/company pension income in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in each selected year.
           </div>
         </div>
       </CollapsibleSection>
@@ -608,93 +543,75 @@ export function Sidebar({
           );
         })()}
 
-        {/* Account Withdrawal Order (Drag to Reorder) */}
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-300">
-              Account Withdrawal Order
-            </span>
-            <span className="text-[10px] text-slate-500">Drag to reorder</span>
-          </div>
-          <div className="space-y-1.5">
-            {params.withdrawalOrder.map((acct, index) => {
-              const meta = ACCOUNT_META[acct];
-              const moveItem = (fromIdx: number, toIdx: number) => {
-                if (toIdx < 0 || toIdx >= params.withdrawalOrder.length || fromIdx === toIdx) {
-                  return;
-                }
-                const next = [...params.withdrawalOrder];
-                const [moved] = next.splice(fromIdx, 1);
-                next.splice(toIdx, 0, moved);
-                update('withdrawalOrder', next);
-              };
 
-              return (
-                <div
-                  key={acct}
-                  draggable
-                  onDragStart={() => setDraggedAccount(acct)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (!draggedAccount || draggedAccount === acct) return;
-                    const fromIdx = params.withdrawalOrder.indexOf(draggedAccount);
-                    const toIdx = params.withdrawalOrder.indexOf(acct);
-                    moveItem(fromIdx, toIdx);
-                    setDraggedAccount(null);
-                  }}
-                  onDragEnd={() => setDraggedAccount(null)}
-                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition cursor-grab active:cursor-grabbing ${
-                    draggedAccount === acct
-                      ? 'bg-emerald-500/15 border-emerald-500/60 opacity-75'
-                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
-                  }`}
-                  title={meta.taxNote}
+        <div className="grid grid-cols-2 gap-2.5">
+          <NumberField
+            label="CPP/OAS (CAD/yr)"
+            value={params.cppOasAnnualCad}
+            max={50_000}
+            step={2_000}
+            onChange={(v) => update('cppOasAnnualCad', v)}
+          />
+          <NumberField
+            label="CPP/OAS Start Yr"
+            value={params.cppOasStartYear}
+            max={35}
+            step={1}
+            onChange={(v) => update('cppOasStartYear', v)}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] text-slate-400 truncate">Other Income (CAD/yr)</span>
+              <div className="relative group/otherinc inline-flex items-center">
+                <button
+                  type="button"
+                  className="text-slate-400 hover:text-emerald-300 focus:text-emerald-300 focus:outline-none cursor-help"
+                  aria-label="About Other Income (DB / Company Pension)"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-300 text-[10px] font-bold inline-flex items-center justify-center shrink-0">
-                      {index + 1}
-                    </span>
-                    <span className="font-medium text-slate-200 truncate">
-                      {meta.label}
-                    </span>
+                  <Info className="w-3.5 h-3.5" />
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 group-hover/otherinc:opacity-100 group-focus-within/otherinc:opacity-100 transition-opacity duration-150 fixed sm:absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl bg-slate-900 border border-slate-700 p-3 shadow-2xl text-[11px] text-slate-200 leading-relaxed"
+                >
+                  <div className="font-semibold text-sky-300 mb-1">
+                    Defined Benefit / Company Pension
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                        acct === 'tfsa'
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : acct === 'rrsp'
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-sky-500/15 text-sky-300'
-                      }`}
-                    >
-                      {meta.badge}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={index === 0}
-                      onClick={() => moveItem(index, index - 1)}
-                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
-                      aria-label={`Move ${meta.label} up`}
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={index === params.withdrawalOrder.length - 1}
-                      onClick={() => moveItem(index, index + 1)}
-                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
-                      aria-label={`Move ${meta.label} down`}
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                    </button>
-                  </div>
+                  Enter annual pension or other guaranteed income in today&apos;s CAD. It is{' '}
+                  <strong className="text-slate-100">indexed to inflation</strong> each year,
+                  treated as <strong className="text-slate-100">100% taxable ordinary income</strong>{' '}
+                  (fills bottom tax brackets first; split 50/50 for Couple), and subtracted from
+                  expenses starting in the selected year.
                 </div>
-              );
-            })}
+              </div>
+            </div>
+            <NumberField
+              label=""
+              value={params.otherIncomeAnnualCad}
+              max={200_000}
+              step={2_000}
+              onChange={(v) => update('otherIncomeAnnualCad', v)}
+            />
+          </div>
+          <NumberField
+            label="Other Income Start Yr"
+            value={params.otherIncomeStartYear}
+            max={35}
+            step={1}
+            onChange={(v) => update('otherIncomeStartYear', v)}
+          />
+        </div>
+
+        <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="font-semibold text-sky-300">CPP/OAS &amp; Other Income:</span>{' '}
+            Annual government &amp; DB/company pension income in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in each selected year.
           </div>
         </div>
+
       </CollapsibleSection>
 
       {/* 2. Runway, Spending & Inflation */}
@@ -1147,6 +1064,95 @@ export function Sidebar({
             <option value="spend_first">Spend First (Yr 1–5)</option>
           </select>
         </label>
+
+
+        {/* Account Withdrawal Order (Drag to Reorder) */}
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-300">
+              Account Withdrawal Order
+            </span>
+            <span className="text-[10px] text-slate-500">Drag to reorder</span>
+          </div>
+          <div className="space-y-1.5">
+            {params.withdrawalOrder.map((acct, index) => {
+              const meta = ACCOUNT_META[acct];
+              const moveItem = (fromIdx: number, toIdx: number) => {
+                if (toIdx < 0 || toIdx >= params.withdrawalOrder.length || fromIdx === toIdx) {
+                  return;
+                }
+                const next = [...params.withdrawalOrder];
+                const [moved] = next.splice(fromIdx, 1);
+                next.splice(toIdx, 0, moved);
+                update('withdrawalOrder', next);
+              };
+
+              return (
+                <div
+                  key={acct}
+                  draggable
+                  onDragStart={() => setDraggedAccount(acct)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (!draggedAccount || draggedAccount === acct) return;
+                    const fromIdx = params.withdrawalOrder.indexOf(draggedAccount);
+                    const toIdx = params.withdrawalOrder.indexOf(acct);
+                    moveItem(fromIdx, toIdx);
+                    setDraggedAccount(null);
+                  }}
+                  onDragEnd={() => setDraggedAccount(null)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition cursor-grab active:cursor-grabbing ${
+                    draggedAccount === acct
+                      ? 'bg-emerald-500/15 border-emerald-500/60 opacity-75'
+                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                  }`}
+                  title={meta.taxNote}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-300 text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                      {index + 1}
+                    </span>
+                    <span className="font-medium text-slate-200 truncate">
+                      {meta.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                        acct === 'tfsa'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : acct === 'rrsp'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {meta.badge}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => moveItem(index, index - 1)}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                      aria-label={`Move ${meta.label} up`}
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === params.withdrawalOrder.length - 1}
+                      onClick={() => moveItem(index, index + 1)}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                      aria-label={`Move ${meta.label} down`}
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Live Withdrawal Strategy Explanation */}
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-2 text-[11px]">
