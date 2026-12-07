@@ -424,6 +424,46 @@ export function Sidebar({
           onChange={(v) => update('cashReserveCad', v)}
         />
 
+        <SliderField
+          label="Current Allocation (Equity / Cash)"
+          display={`${Math.round(params.currentEquityPct * 100)}% Eq / ${Math.round((1 - params.currentEquityPct) * 100)}% Cash`}
+          min={0}
+          max={1}
+          step={0.05}
+          value={params.currentEquityPct}
+          onChange={(v) => update('currentEquityPct', v)}
+        />
+
+        {(() => {
+          const cashStartLocked = isCashStartStrategy(params);
+          return (
+            <div className="space-y-1">
+              <NumberField
+                label="Non-Reg Unrealized Gain (%)"
+                value={
+                  cashStartLocked
+                    ? 0
+                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
+                }
+                max={100}
+                step={5}
+                disabled={cashStartLocked}
+                onChange={(v) =>
+                  update(
+                    'nonRegUnrealizedGainPct',
+                    Math.max(0, Math.min(1, v / 100)),
+                  )
+                }
+              />
+              <p className="text-[10px] text-slate-400 leading-snug">
+                {cashStartLocked
+                  ? 'Locked to 0% because Current Allocation is 0% equity (starting from cash).'
+                  : '0% if starting from cash; higher if holding appreciated stocks.'}
+              </p>
+            </div>
+          );
+        })()}
+
         {/* Account Withdrawal Order (Drag to Reorder) */}
         <div className="space-y-1.5 pt-1">
           <div className="flex items-center justify-between">
@@ -650,46 +690,6 @@ export function Sidebar({
         isOpen={openSections.deployment}
         onToggle={() => toggleSection('deployment')}
       >
-        <SliderField
-          label="Current Allocation (Equity / Cash)"
-          display={`${Math.round(params.currentEquityPct * 100)}% Eq / ${Math.round((1 - params.currentEquityPct) * 100)}% Cash`}
-          min={0}
-          max={1}
-          step={0.05}
-          value={params.currentEquityPct}
-          onChange={(v) => update('currentEquityPct', v)}
-        />
-
-        {(() => {
-          const cashStartLocked = isCashStartStrategy(params);
-          return (
-            <div className="space-y-1">
-              <NumberField
-                label="Non-Reg Unrealized Gain (%)"
-                value={
-                  cashStartLocked
-                    ? 0
-                    : Number((params.nonRegUnrealizedGainPct * 100).toFixed(0))
-                }
-                max={100}
-                step={5}
-                disabled={cashStartLocked}
-                onChange={(v) =>
-                  update(
-                    'nonRegUnrealizedGainPct',
-                    Math.max(0, Math.min(1, v / 100)),
-                  )
-                }
-              />
-              <p className="text-[10px] text-slate-400 leading-snug">
-                {cashStartLocked
-                  ? 'Locked to 0% because Current Allocation is 0% equity (starting from cash).'
-                  : '0% if starting from cash; higher if holding appreciated stocks.'}
-              </p>
-            </div>
-          );
-        })()}
-
         <SliderField
           label="Target Equity Allocation (Equity / Cash)"
           display={`${Math.round(params.equityTargetPct * 100)}% Eq / ${Math.round((1 - params.equityTargetPct) * 100)}% Cash`}
