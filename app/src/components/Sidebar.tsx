@@ -459,7 +459,7 @@ export function Sidebar({
 
       {/* 1. Accounts */}
       <CollapsibleSection
-        title="Accounts"
+        title="Accounts & Income"
         badge={`${formatCad(totalWealthCad, true)} · ${Math.round(params.currentEquityPct * 100)}/${Math.round((1 - params.currentEquityPct) * 100)} Eq/Cash`}
         isOpen={openSections.accounts}
         onToggle={() => toggleSection('accounts')}
@@ -616,7 +616,7 @@ export function Sidebar({
 
       {/* 2. Runway, Spending & Inflation */}
       <CollapsibleSection
-        title="Runway, Spending & Inflation"
+        title="Spending & Runway"
         badge={`${params.horizonYears}y · ${formatCad(params.annualSpendingCad, true)} · ${formatPct(params.inflationRate, 1)}`}
         isOpen={openSections.spending}
         onToggle={() => toggleSection('spending')}
