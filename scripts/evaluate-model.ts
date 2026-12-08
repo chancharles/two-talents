@@ -205,7 +205,9 @@ function main(): void {
         ? 'WDRW'
         : tx.type === 'expense_sell'
           ? 'ESEL'
-          : tx.type.toUpperCase().padEnd(4);
+          : tx.type === 'tax'
+            ? 'TAX '
+            : tx.type.toUpperCase().padEnd(4);
     let extraText = '';
     if (tx.type === 'withdrawal' && tx.withdrawalBreakdown && tx.remainingAccounts) {
       const fromStr = tx.withdrawalBreakdown
@@ -213,6 +215,10 @@ function main(): void {
         .join(', ');
       const rem = tx.remainingAccounts;
       extraText = ` — From: ${fromStr} | Rem: NR ${formatCad(rem.nonRegReal)}, TFSA ${formatCad(rem.tfsaReal)}, RRSP ${formatCad(rem.rrspReal)}, Res ${formatCad(rem.cashReserveReal)}`;
+    } else if (tx.type === 'tax' && tx.taxBreakdown && tx.remainingAccounts) {
+      const tb = tx.taxBreakdown;
+      const rem = tx.remainingAccounts;
+      extraText = ` — Int ${formatCad(tb.interestReal)}, Div ${formatCad(tb.dividendsReal)}, CapGains ${formatCad(tb.realizedCapGainsReal)} | Rem: NR ${formatCad(rem.nonRegReal)}, TFSA ${formatCad(rem.tfsaReal)}, RRSP ${formatCad(rem.rrspReal)}, Res ${formatCad(rem.cashReserveReal)}`;
     }
     console.log(
       `[${tag}] ${tx.date} | ${amt.padStart(8)} | Eq ${formatCad(tx.equitiesReal)} / Cash ${formatCad(tx.cashReal)} | ${tx.reason}${tx.detail ? ` — ${tx.detail}` : ''}${extraText}`,

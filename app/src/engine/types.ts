@@ -201,8 +201,19 @@ export interface RemainingAccountBalances {
   cashReserveReal: number;
 }
 
+export interface AnnualTaxBreakdown {
+  interestNominal: number;
+  interestReal: number;
+  dividendsNominal: number;
+  dividendsReal: number;
+  realizedCapGainsNominal: number;
+  realizedCapGainsReal: number;
+  taxPaidNominal: number;
+  taxPaidReal: number;
+}
+
 export interface TradeTransaction {
-  type: 'buy' | 'sell' | 'expense_sell' | 'wait' | 'withdrawal';
+  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal';
   date: string;
   ym: string;
   amountNominal: number;
@@ -216,6 +227,7 @@ export interface TradeTransaction {
   detail?: string;
   withdrawalBreakdown?: WithdrawalAccountItem[];
   remainingAccounts?: RemainingAccountBalances;
+  taxBreakdown?: AnnualTaxBreakdown;
 }
 
 export interface CohortResult {

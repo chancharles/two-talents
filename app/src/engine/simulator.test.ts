@@ -111,11 +111,15 @@ describe('S&P 500 Simulation Engine', () => {
     const idx1995 = findIndexByYm(series, '1995-01');
     const win12 = simulateCohort(series, idx1995, {
       ...TEST_PARAMS,
+      cashYield: 0,
+      dividendYield: 0,
       deploymentStrategy: 'drawdown_tranches',
       dcaMonths: 12,
     });
     const win36 = simulateCohort(series, idx1995, {
       ...TEST_PARAMS,
+      cashYield: 0,
+      dividendYield: 0,
       deploymentStrategy: 'drawdown_tranches',
       dcaMonths: 36,
     });
@@ -624,19 +628,25 @@ describe('S&P 500 Simulation Engine', () => {
       };
     });
 
-    const holdRes = simulateCohort(synthetic, 0, {
-      ...TEST_PARAMS,
-      horizonYears: 1,
-      annualSpendingCad: 0,
-      cashReserveCad: 0,
-      dividendYield: 0,
-      cashYield: 0.04,
-      mer: 0,
-      currentEquityPct: 0,
-      rebalanceMode: 'none',
-      deploymentStrategy: 'all_cash',
-      marketTimingStrategy: 'buy_and_hold',
-    });
+    const holdRes = simulateCohort(
+      synthetic,
+      0,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 1,
+        annualSpendingCad: 0,
+        cashReserveCad: 0,
+        dividendYield: 0,
+        cashYield: 0.04,
+        mer: 0,
+        currentEquityPct: 0,
+        rebalanceMode: 'none',
+        deploymentStrategy: 'all_cash',
+        marketTimingStrategy: 'buy_and_hold',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
 
     expect(holdRes.snapshots[0].equitiesNominal).toBe(0);
     expect(holdRes.snapshots[0].undeployedCashNominal).toBeCloseTo(
@@ -644,10 +654,16 @@ describe('S&P 500 Simulation Engine', () => {
       2,
     );
     expect(holdRes.snapshots[12].equitiesNominal).toBe(0);
-    expect(holdRes.snapshots[12].undeployedCashNominal).toBeCloseTo(
-      holdRes.startingInvestableCad * 1.04,
-      0,
+    // Earns 4% cash interest, minus annual Canadian tax on Non-Reg interest at Year 1
+    expect(holdRes.snapshots[12].undeployedCashNominal).toBeGreaterThan(
+      holdRes.startingInvestableCad,
     );
+    expect(holdRes.snapshots[12].undeployedCashNominal).toBeLessThan(
+      holdRes.startingInvestableCad * 1.04,
+    );
+    const holdTaxTx = (holdRes.transactions ?? []).find((t) => t.type === 'tax');
+    expect(holdTaxTx?.taxBreakdown?.interestNominal).toBeGreaterThan(0);
+    expect(holdTaxTx?.taxBreakdown?.taxPaidNominal).toBeGreaterThan(0);
 
     const exitRes = simulateCohort(synthetic, 0, {
       ...TEST_PARAMS,
@@ -1106,5 +1122,64 @@ describe('S&P 500 Simulation Engine', () => {
     const sample = evaluateGridEntry(series, 2000, customParams, entries[0]);
     expect(sample.paramsPatch).toEqual(entries[0].patch);
     expect(sample.yearsSimulated).toBeGreaterThan(0);
+  });
+
+  it('models annual Non-Reg taxes on cash interest, dividends, and realized capital gains from strategy sells', () => {
+    // 12-month synthetic series: rises +20% by month 5, then drops -20% at month 6 to trigger drawdown_exit sell
+    const closes = [100, 105, 110, 115, 120, 125, 95, 95, 95, 95, 95, 95, 95];
+    let peak = 0;
+    const synthetic: MonthlyPoint[] = closes.map((close, idx) => {
+      if (close > peak) peak = close;
+      const prev = idx > 0 ? closes[idx - 1] : close;
+      return {
+        ym: `2000-${String(idx + 1).padStart(2, '0')}`,
+        year: 2000 + Math.floor(idx / 12),
+        month: (idx % 12) + 1,
+        close,
+        priceReturn: idx > 0 ? close / prev - 1 : 0,
+        ath: peak,
+        athDate: '2000-01',
+        marketDrawdown: close / peak - 1,
+      };
+    });
+
+    const res = simulateCohort(
+      synthetic,
+      0,
+      {
+        ...TEST_PARAMS,
+        nonRegCad: 1_000_000,
+        nonRegUsd: 0,
+        tfsaCad: 0,
+        rrspCad: 0,
+        cashReserveCad: 0,
+        annualSpendingCad: 0,
+        inflationRate: 0,
+        horizonYears: 1,
+        currentEquityPct: 0.8,
+        equityTargetPct: 0.8,
+        dividendYield: 0.02,
+        cashYield: 0.03,
+        mer: 0,
+        nonRegUnrealizedGainPct: 0.5,
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'drawdown_exit',
+        drawdownExitDropPct: 0.2,
+        drawdownExitReentryMonths: 12,
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+
+    const taxTx = (res.transactions ?? []).find((t) => t.type === 'tax');
+    expect(taxTx).toBeDefined();
+    expect(taxTx?.taxBreakdown?.interestNominal).toBeGreaterThan(0);
+    expect(taxTx?.taxBreakdown?.dividendsNominal).toBeGreaterThan(0);
+    expect(taxTx?.taxBreakdown?.realizedCapGainsNominal).toBeGreaterThan(0);
+    expect(taxTx?.taxBreakdown?.taxPaidNominal).toBeGreaterThan(0);
+    expect(taxTx?.remainingAccounts?.nonRegNominal).toBeLessThan(
+      res.snapshots[11].nonRegNominal,
+    );
   });
 });

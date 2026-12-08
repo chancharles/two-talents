@@ -1,4 +1,8 @@
-import { getAccountInclusionRate, solveGrossWithdrawal } from './canadianTax';
+import {
+  calculateCanadianTax,
+  getAccountInclusionRate,
+  solveGrossWithdrawal,
+} from './canadianTax';
 import { INITIAL_SIMULATION_PARAMS } from './config';
 import { describeHistoricalEra, findDailyMonthEndIndex } from './sp500';
 import type {
@@ -155,6 +159,23 @@ function rebalancePortfolio(
   };
 }
 
+function recordNonRegRealizedGain(
+  eqSoldNominal: number,
+  accountBalances: Record<AccountType, number>,
+  nonRegAcb: number,
+  totalInvestable: number,
+): { realizedGain: number; nextNonRegAcb: number } {
+  if (eqSoldNominal <= 0.01 || totalInvestable <= 0.01 || accountBalances.non_reg <= 0.01) {
+    return { realizedGain: 0, nextNonRegAcb: nonRegAcb };
+  }
+  const nonRegShare = Math.min(1, accountBalances.non_reg / totalInvestable);
+  const nonRegSold = nonRegShare * eqSoldNominal;
+  const gainRatio = Math.max(0, 1 - nonRegAcb / accountBalances.non_reg);
+  const realizedGain = nonRegSold * gainRatio;
+  const nextNonRegAcb = Math.min(accountBalances.non_reg, nonRegAcb + realizedGain);
+  return { realizedGain, nextNonRegAcb };
+}
+
 function formatAccountLabel(acct: AccountType | 'cash_reserve'): string {
   switch (acct) {
     case 'non_reg':
@@ -169,13 +190,16 @@ function formatAccountLabel(acct: AccountType | 'cash_reserve'): string {
 }
 
 type TradeCallback = (
-  type: 'buy' | 'sell' | 'expense_sell' | 'wait' | 'withdrawal',
+  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal',
   amountNominal: number,
   reason: string,
   detail: string | undefined,
   equitiesAfterNominal: number,
   cashAfterNominal: number,
-  extra?: Pick<TradeTransaction, 'withdrawalBreakdown' | 'remainingAccounts'>,
+  extra?: Pick<
+    TradeTransaction,
+    'withdrawalBreakdown' | 'remainingAccounts' | 'taxBreakdown'
+  >,
 ) => void;
 
 function createInitialDipBuyAthSellState(
@@ -342,6 +366,9 @@ interface StepMonthContext {
   accountBalances: Record<AccountType, number>;
   nonRegAcb: number;
   ytdTaxableIncomeReal: number;
+  ytdNonRegInterestNominal: number;
+  ytdNonRegDividendsNominal: number;
+  ytdNonRegRealizedCapGainsNominal: number;
   realPeak: number;
   spendingScale: number;
   tranchesTriggered: number;
@@ -362,6 +389,9 @@ interface StepMonthOutput {
   accountBalances: Record<AccountType, number>;
   nonRegAcb: number;
   ytdTaxableIncomeReal: number;
+  ytdNonRegInterestNominal: number;
+  ytdNonRegDividendsNominal: number;
+  ytdNonRegRealizedCapGainsNominal: number;
   realPeak: number;
   localPeakSp500: number;
   triggerLocalPeak: number;
@@ -522,6 +552,9 @@ function applyMonthlyCashflowsAndRebalance(input: {
   accountBalances: Record<AccountType, number>;
   nonRegAcb: number;
   ytdTaxableIncomeReal: number;
+  ytdNonRegInterestNominal: number;
+  ytdNonRegDividendsNominal: number;
+  ytdNonRegRealizedCapGainsNominal: number;
   realPeak: number;
   spendingScale: number;
   canRebalance: boolean;
@@ -533,6 +566,9 @@ function applyMonthlyCashflowsAndRebalance(input: {
   accountBalances: Record<AccountType, number>;
   nonRegAcb: number;
   ytdTaxableIncomeReal: number;
+  ytdNonRegInterestNominal: number;
+  ytdNonRegDividendsNominal: number;
+  ytdNonRegRealizedCapGainsNominal: number;
   realPeak: number;
   spendingScale: number;
   snapshot: MonthlySnapshot;
@@ -545,14 +581,20 @@ function applyMonthlyCashflowsAndRebalance(input: {
     undeployedCash,
     nonRegAcb,
     ytdTaxableIncomeReal,
+    ytdNonRegInterestNominal,
+    ytdNonRegDividendsNominal,
+    ytdNonRegRealizedCapGainsNominal,
     realPeak,
     spendingScale,
   } = input;
   let accountBalances = { ...input.accountBalances };
 
-  // Reset annual YTD taxable income at the start of each 12-month retirement year
+  // Reset annual YTD taxable income & investment income at the start of each 12-month retirement year
   if (monthOffset % 12 === 1) {
     ytdTaxableIncomeReal = 0;
+    ytdNonRegInterestNominal = 0;
+    ytdNonRegDividendsNominal = 0;
+    ytdNonRegRealizedCapGainsNominal = 0;
   }
 
   // 3. Inflation factor & monthly spending need
@@ -814,8 +856,107 @@ function applyMonthlyCashflowsAndRebalance(input: {
 
     if (doRebalance) {
       const rebalanced = rebalancePortfolio(equities, undeployedCash, targetEqWeight);
+      if (rebalanced.equities < equities - 0.01) {
+        const gainInfo = recordNonRegRealizedGain(
+          equities - rebalanced.equities,
+          accountBalances,
+          nonRegAcb,
+          investableActive,
+        );
+        ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+        nonRegAcb = gainInfo.nextNonRegAcb;
+      }
       equities = rebalanced.equities;
       undeployedCash = rebalanced.undeployedCash;
+    }
+  }
+
+  // 7. Annual Non-Reg Tax Settlement (interest, dividends, and realized capital gains)
+  if (monthOffset % 12 === 0) {
+    const interestReal = ytdNonRegInterestNominal / cpiFactor;
+    const dividendsReal = ytdNonRegDividendsNominal / cpiFactor;
+    const capGainsReal = ytdNonRegRealizedCapGainsNominal / cpiFactor;
+    const taxableAddedReal = interestReal + dividendsReal + capGainsReal * 0.5;
+
+    if (taxableAddedReal > 0.01) {
+      const taxBeforeReal = calculateCanadianTax(
+        ytdTaxableIncomeReal,
+        params.province,
+        params.filingStatus,
+      );
+      const taxAfterReal = calculateCanadianTax(
+        ytdTaxableIncomeReal + taxableAddedReal,
+        params.province,
+        params.filingStatus,
+      );
+      const annualTaxReal = Math.max(0, taxAfterReal - taxBeforeReal);
+      const annualTaxNominal = annualTaxReal * cpiFactor;
+      ytdTaxableIncomeReal += taxableAddedReal;
+
+      if (annualTaxNominal > 0.01) {
+        const fromNonReg = Math.min(accountBalances.non_reg, annualTaxNominal);
+        if (fromNonReg > 0.01) {
+          const prevNonReg = accountBalances.non_reg;
+          nonRegAcb *= Math.max(0, 1 - fromNonReg / prevNonReg);
+          accountBalances.non_reg = Math.max(0, prevNonReg - fromNonReg);
+
+          const cashUsed = Math.min(undeployedCash, fromNonReg);
+          undeployedCash -= cashUsed;
+          const eqShortfall = fromNonReg - cashUsed;
+          if (eqShortfall > 0.01) {
+            const eqSold = Math.min(equities, eqShortfall);
+            equities = Math.max(0, equities - eqSold);
+            if (onTrade && eqSold > 0.01) {
+              onTrade(
+                'expense_sell',
+                eqSold,
+                'Sell for Annual Tax (Non-Reg)',
+                'Sold Non-Reg equities to pay annual tax on interest, dividends & cap gains',
+                equities,
+                undeployedCash,
+              );
+            }
+          }
+        }
+        const remTax = annualTaxNominal - fromNonReg;
+        if (remTax > 0.01 && cashReserve > 0.01) {
+          const fromReserve = Math.min(cashReserve, remTax);
+          cashReserve -= fromReserve;
+        }
+
+        if (onTrade) {
+          onTrade(
+            'tax',
+            annualTaxNominal,
+            'Annual Non-Reg Tax',
+            undefined,
+            equities,
+            undeployedCash,
+            {
+              taxBreakdown: {
+                interestNominal: ytdNonRegInterestNominal,
+                interestReal,
+                dividendsNominal: ytdNonRegDividendsNominal,
+                dividendsReal,
+                realizedCapGainsNominal: ytdNonRegRealizedCapGainsNominal,
+                realizedCapGainsReal: capGainsReal,
+                taxPaidNominal: annualTaxNominal,
+                taxPaidReal: annualTaxReal,
+              },
+              remainingAccounts: {
+                nonRegNominal: accountBalances.non_reg,
+                tfsaNominal: accountBalances.tfsa,
+                rrspNominal: accountBalances.rrsp,
+                cashReserveNominal: cashReserve,
+                nonRegReal: accountBalances.non_reg / cpiFactor,
+                tfsaReal: accountBalances.tfsa / cpiFactor,
+                rrspReal: accountBalances.rrsp / cpiFactor,
+                cashReserveReal: cashReserve / cpiFactor,
+              },
+            },
+          );
+        }
+      }
     }
   }
 
@@ -867,6 +1008,9 @@ function applyMonthlyCashflowsAndRebalance(input: {
     accountBalances,
     nonRegAcb,
     ytdTaxableIncomeReal,
+    ytdNonRegInterestNominal,
+    ytdNonRegDividendsNominal,
+    ytdNonRegRealizedCapGainsNominal,
     realPeak,
     spendingScale,
     snapshot,
@@ -957,6 +1101,9 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     accountBalances,
     nonRegAcb,
     ytdTaxableIncomeReal,
+    ytdNonRegInterestNominal,
+    ytdNonRegDividendsNominal,
+    ytdNonRegRealizedCapGainsNominal,
     realPeak,
     localPeakSp500,
     triggerLocalPeak,
@@ -995,12 +1142,38 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
   const monthlyCashReturn = Math.pow(1 + Math.max(0, params.cashYield), 1 / 12) - 1;
 
   const prevInvestable = equities + undeployedCash;
+  const nonRegShareBefore =
+    prevInvestable > 0.01 ? Math.min(1, accountBalances.non_reg / prevInvestable) : 0;
+  const spDivRate = monthlyDivFactor - 1;
+  const ndxDivRate = monthlyNdxDivFactor - 1;
+  const blendedDivRate =
+    ndxWeight > 0 && ndxPoint
+      ? (1 - ndxWeight) * spDivRate + ndxWeight * ndxDivRate
+      : spDivRate;
+  const nonRegDivEarned = nonRegShareBefore * (equities * blendedDivRate);
+  const nonRegCashInterestEarned =
+    nonRegShareBefore * (undeployedCash * monthlyCashReturn) +
+    cashReserve * monthlyCashReturn;
+  const nonRegInvestableInterest = nonRegShareBefore * (undeployedCash * monthlyCashReturn);
+
+  if (monthOffset % 12 === 1) {
+    ytdNonRegInterestNominal = 0;
+    ytdNonRegDividendsNominal = 0;
+    ytdNonRegRealizedCapGainsNominal = 0;
+  }
+  ytdNonRegDividendsNominal += nonRegDivEarned;
+  ytdNonRegInterestNominal += nonRegCashInterestEarned;
+
   equities = Math.max(0, equities * (1 + monthlyEquityReturn));
   cashReserve = Math.max(0, cashReserve * (1 + monthlyCashReturn));
   undeployedCash = Math.max(0, undeployedCash * (1 + monthlyCashReturn));
   const nextInvestable = equities + undeployedCash;
   if (prevInvestable > 0) {
     accountBalances = scaleAccountBalances(accountBalances, nextInvestable / prevInvestable);
+    nonRegAcb = Math.min(
+      accountBalances.non_reg,
+      nonRegAcb + nonRegDivEarned + nonRegInvestableInterest,
+    );
   }
 
   // 1b. Market Timing (uses S&P 500 or NASDAQ ATH/local-peak drawdown depending on athTriggerIndex & drawdownReference)
@@ -1110,6 +1283,16 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       }
       if (drawdownExitArmed && triggerDrawdown <= exitThreshold) {
         const exitAmt = equities;
+        if (exitAmt > 0.01) {
+          const gainInfo = recordNonRegRealizedGain(
+            exitAmt,
+            accountBalances,
+            nonRegAcb,
+            equities + undeployedCash,
+          );
+          ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+          nonRegAcb = gainInfo.nextNonRegAcb;
+        }
         undeployedCash += exitAmt;
         equities = 0;
         if (onTrade) {
@@ -1142,6 +1325,8 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       }
     }
   } else if (params.marketTimingStrategy === 'dip_buy_ath_sell') {
+    const eqBeforeDip = equities;
+    const invBeforeDip = equities + undeployedCash;
     const targetEqWeight = getTargetEquityWeight(params, monthOffset);
     const updated = applyDipBuyAthSell(
       triggerClose,
@@ -1159,12 +1344,24 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
       idxName,
       refName,
     );
+    if (updated.equities < eqBeforeDip - 0.01) {
+      const gainInfo = recordNonRegRealizedGain(
+        eqBeforeDip - updated.equities,
+        accountBalances,
+        nonRegAcb,
+        invBeforeDip,
+      );
+      ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+      nonRegAcb = gainInfo.nextNonRegAcb;
+    }
     equities = updated.equities;
     undeployedCash = updated.undeployedCash;
     dipBuyAthSellState = updated.state;
   }
 
   // 2. Capital Deployment (for DCA and Drawdown Tranches)
+  const eqBeforeDep = equities;
+  const invBeforeDep = equities + undeployedCash;
   const deployed = applyMonthlyDeployment(
     params,
     monthOffset,
@@ -1175,6 +1372,16 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     reentryMonthsRemaining + reentrySpreadRemaining,
     onTrade,
   );
+  if (deployed.equities < eqBeforeDep - 0.01) {
+    const gainInfo = recordNonRegRealizedGain(
+      eqBeforeDep - deployed.equities,
+      accountBalances,
+      nonRegAcb,
+      invBeforeDep,
+    );
+    ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+    nonRegAcb = gainInfo.nextNonRegAcb;
+  }
   equities = deployed.equities;
   undeployedCash = deployed.undeployedCash;
   tranchesTriggered = deployed.tranchesTriggered;
@@ -1200,6 +1407,9 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     accountBalances,
     nonRegAcb,
     ytdTaxableIncomeReal,
+    ytdNonRegInterestNominal,
+    ytdNonRegDividendsNominal,
+    ytdNonRegRealizedCapGainsNominal,
     realPeak,
     spendingScale,
     canRebalance,
@@ -1213,6 +1423,9 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     accountBalances: cashflowOut.accountBalances,
     nonRegAcb: cashflowOut.nonRegAcb,
     ytdTaxableIncomeReal: cashflowOut.ytdTaxableIncomeReal,
+    ytdNonRegInterestNominal: cashflowOut.ytdNonRegInterestNominal,
+    ytdNonRegDividendsNominal: cashflowOut.ytdNonRegDividendsNominal,
+    ytdNonRegRealizedCapGainsNominal: cashflowOut.ytdNonRegRealizedCapGainsNominal,
     realPeak: cashflowOut.realPeak,
     localPeakSp500,
     triggerLocalPeak,
@@ -1254,6 +1467,22 @@ function simulateCohortDaily(
   let accountBalances = initAccountBalances(params);
   let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
   let ytdTaxableIncomeReal = 0;
+  let ytdNonRegInterestNominal = 0;
+  let ytdNonRegDividendsNominal = 0;
+  let ytdNonRegRealizedCapGainsNominal = 0;
+  if (initialBuckets.trade?.type === 'sell') {
+    const startEqBefore = getStartingInvestableCad(params) * Math.max(0, Math.min(1, params.currentEquityPct));
+    const gainInfo = recordNonRegRealizedGain(
+      initialBuckets.trade.amountNominal,
+      accountBalances,
+      nonRegAcb,
+      getStartingInvestableCad(params),
+    );
+    if (startEqBefore > 0.01) {
+      ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+      nonRegAcb = gainInfo.nextNonRegAcb;
+    }
+  }
 
   const recordTx = Boolean(options?.recordTransactions);
   const transactions: TradeTransaction[] | undefined = recordTx ? [] : undefined;
@@ -1393,12 +1622,33 @@ function simulateCohortDaily(
     const dailyCashReturn = Math.pow(monthlyCashFactor, 1 / daysInMonth) - 1;
 
     const prevInvestable = equities + undeployedCash;
+    const nonRegShareBefore =
+      prevInvestable > 0.01 ? Math.min(1, accountBalances.non_reg / prevInvestable) : 0;
+    const spDailyDivRate = dailyDivFactor - 1;
+    const ndxDailyDivRate = dailyNdxDivFactor - 1;
+    const blendedDailyDivRate =
+      ndxWeight > 0 && ndxDay
+        ? (1 - ndxWeight) * spDailyDivRate + ndxWeight * ndxDailyDivRate
+        : spDailyDivRate;
+    const nonRegDivEarned = nonRegShareBefore * (equities * blendedDailyDivRate);
+    const nonRegCashInterestEarned =
+      nonRegShareBefore * (undeployedCash * dailyCashReturn) +
+      cashReserve * dailyCashReturn;
+    const nonRegInvestableInterest = nonRegShareBefore * (undeployedCash * dailyCashReturn);
+
+    ytdNonRegDividendsNominal += nonRegDivEarned;
+    ytdNonRegInterestNominal += nonRegCashInterestEarned;
+
     equities = Math.max(0, equities * (1 + dailyEquityReturn));
     cashReserve = Math.max(0, cashReserve * (1 + dailyCashReturn));
     undeployedCash = Math.max(0, undeployedCash * (1 + dailyCashReturn));
     const nextInvestable = equities + undeployedCash;
     if (prevInvestable > 0) {
       accountBalances = scaleAccountBalances(accountBalances, nextInvestable / prevInvestable);
+      nonRegAcb = Math.min(
+        accountBalances.non_reg,
+        nonRegAcb + nonRegDivEarned + nonRegInvestableInterest,
+      );
     }
 
     if (day.close > localPeakSp500) {
@@ -1554,6 +1804,16 @@ function simulateCohortDaily(
         }
         if (drawdownExitArmed && triggerDrawdown <= exitThreshold) {
           const exitAmt = equities;
+          if (exitAmt > 0.01) {
+            const gainInfo = recordNonRegRealizedGain(
+              exitAmt,
+              accountBalances,
+              nonRegAcb,
+              equities + undeployedCash,
+            );
+            ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+            nonRegAcb = gainInfo.nextNonRegAcb;
+          }
           undeployedCash += exitAmt;
           equities = 0;
           if (recordDailyTrade) {
@@ -1590,6 +1850,8 @@ function simulateCohortDaily(
         }
       }
     } else if (params.marketTimingStrategy === 'dip_buy_ath_sell') {
+      const eqBeforeDip = equities;
+      const invBeforeDip = equities + undeployedCash;
       const targetEqWeight = getTargetEquityWeight(params, approxMonthOffset);
       const updated = applyDipBuyAthSell(
         triggerClose,
@@ -1607,6 +1869,16 @@ function simulateCohortDaily(
         idxName,
         refName,
       );
+      if (updated.equities < eqBeforeDip - 0.01) {
+        const gainInfo = recordNonRegRealizedGain(
+          eqBeforeDip - updated.equities,
+          accountBalances,
+          nonRegAcb,
+          invBeforeDip,
+        );
+        ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+        nonRegAcb = gainInfo.nextNonRegAcb;
+      }
       equities = updated.equities;
       undeployedCash = updated.undeployedCash;
       dipBuyAthSellState = updated.state;
@@ -1630,6 +1902,16 @@ function simulateCohortDaily(
       const targetEqWeight = getTargetEquityWeight(params, approxMonthOffset);
       if (Math.abs(equities / (equities + undeployedCash) - targetEqWeight) > 0.05) {
         const rebalanced = rebalancePortfolio(equities, undeployedCash, targetEqWeight);
+        if (rebalanced.equities < equities - 0.01) {
+          const gainInfo = recordNonRegRealizedGain(
+            equities - rebalanced.equities,
+            accountBalances,
+            nonRegAcb,
+            equities + undeployedCash,
+          );
+          ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+          nonRegAcb = gainInfo.nextNonRegAcb;
+        }
         equities = rebalanced.equities;
         undeployedCash = rebalanced.undeployedCash;
       }
@@ -1658,6 +1940,8 @@ function simulateCohortDaily(
       monthOffset += 1;
       dayInMonth = 0;
 
+      const eqBeforeDep = equities;
+      const invBeforeDep = equities + undeployedCash;
       const deployed = applyMonthlyDeployment(
         params,
         monthOffset,
@@ -1668,6 +1952,16 @@ function simulateCohortDaily(
         reentryDaysRemaining + reentrySpreadMonthsRemaining,
         recordDailyTrade,
       );
+      if (deployed.equities < eqBeforeDep - 0.01) {
+        const gainInfo = recordNonRegRealizedGain(
+          eqBeforeDep - deployed.equities,
+          accountBalances,
+          nonRegAcb,
+          invBeforeDep,
+        );
+        ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+        nonRegAcb = gainInfo.nextNonRegAcb;
+      }
       equities = deployed.equities;
       undeployedCash = deployed.undeployedCash;
       tranchesTriggered = deployed.tranchesTriggered;
@@ -1692,6 +1986,9 @@ function simulateCohortDaily(
         accountBalances,
         nonRegAcb,
         ytdTaxableIncomeReal,
+        ytdNonRegInterestNominal,
+        ytdNonRegDividendsNominal,
+        ytdNonRegRealizedCapGainsNominal,
         realPeak,
         spendingScale,
         canRebalance: canRebalanceMonthEnd,
@@ -1704,8 +2001,16 @@ function simulateCohortDaily(
       accountBalances = cashflowOut.accountBalances;
       nonRegAcb = cashflowOut.nonRegAcb;
       ytdTaxableIncomeReal = cashflowOut.ytdTaxableIncomeReal;
+      ytdNonRegInterestNominal = cashflowOut.ytdNonRegInterestNominal;
+      ytdNonRegDividendsNominal = cashflowOut.ytdNonRegDividendsNominal;
+      ytdNonRegRealizedCapGainsNominal = cashflowOut.ytdNonRegRealizedCapGainsNominal;
       realPeak = cashflowOut.realPeak;
       spendingScale = cashflowOut.spendingScale;
+      if (monthOffset % 12 === 0) {
+        ytdNonRegInterestNominal = 0;
+        ytdNonRegDividendsNominal = 0;
+        ytdNonRegRealizedCapGainsNominal = 0;
+      }
 
       const snap = cashflowOut.snapshot;
       snapshots.push(snap);
@@ -1783,6 +2088,22 @@ export function simulateCohort(
   let accountBalances = initAccountBalances(params);
   let nonRegAcb = initNonRegAcb(accountBalances.non_reg, params);
   let ytdTaxableIncomeReal = 0;
+  let ytdNonRegInterestNominal = 0;
+  let ytdNonRegDividendsNominal = 0;
+  let ytdNonRegRealizedCapGainsNominal = 0;
+  if (initialBuckets.trade?.type === 'sell') {
+    const startEqBefore = getStartingInvestableCad(params) * Math.max(0, Math.min(1, params.currentEquityPct));
+    const gainInfo = recordNonRegRealizedGain(
+      initialBuckets.trade.amountNominal,
+      accountBalances,
+      nonRegAcb,
+      getStartingInvestableCad(params),
+    );
+    if (startEqBefore > 0.01) {
+      ytdNonRegRealizedCapGainsNominal += gainInfo.realizedGain;
+      nonRegAcb = gainInfo.nextNonRegAcb;
+    }
+  }
 
   const recordTx = Boolean(options?.recordTransactions);
   const transactions: TradeTransaction[] | undefined = recordTx ? [] : undefined;
@@ -1899,6 +2220,9 @@ export function simulateCohort(
       accountBalances,
       nonRegAcb,
       ytdTaxableIncomeReal,
+      ytdNonRegInterestNominal,
+      ytdNonRegDividendsNominal,
+      ytdNonRegRealizedCapGainsNominal,
       realPeak,
       spendingScale,
       tranchesTriggered,
@@ -1937,6 +2261,9 @@ export function simulateCohort(
     accountBalances = out.accountBalances;
     nonRegAcb = out.nonRegAcb;
     ytdTaxableIncomeReal = out.ytdTaxableIncomeReal;
+    ytdNonRegInterestNominal = out.ytdNonRegInterestNominal;
+    ytdNonRegDividendsNominal = out.ytdNonRegDividendsNominal;
+    ytdNonRegRealizedCapGainsNominal = out.ytdNonRegRealizedCapGainsNominal;
     realPeak = out.realPeak;
     localPeakSp500 = out.localPeakSp500;
     triggerLocalPeak = out.triggerLocalPeak;

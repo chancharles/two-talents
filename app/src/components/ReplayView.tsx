@@ -25,6 +25,7 @@ import {
   Calendar,
   Clock,
   Info,
+  Receipt,
   TrendingDown,
   Wallet,
 } from 'lucide-react';
@@ -89,6 +90,7 @@ export function ReplayView({
     buy: true,
     sell: true,
     expense_sell: true,
+    tax: true,
     wait: true,
     withdrawal: true,
   });
@@ -133,6 +135,7 @@ export function ReplayView({
   const buyCount = transactions.filter((t) => t.type === 'buy').length;
   const sellCount = transactions.filter((t) => t.type === 'sell').length;
   const expenseSellCount = transactions.filter((t) => t.type === 'expense_sell').length;
+  const taxCount = transactions.filter((t) => t.type === 'tax').length;
   const waitCount = transactions.filter((t) => t.type === 'wait').length;
   const withdrawalCount = transactions.filter((t) => t.type === 'withdrawal').length;
   const filteredTransactions = transactions.filter((t) => visibleTxTypes[t.type]);
@@ -615,6 +618,20 @@ export function ReplayView({
                   {withdrawalCount} {withdrawalCount === 1 ? 'Withdrawal' : 'Withdrawals'}
                 </button>
               )}
+              {taxCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('tax')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.tax
+                      ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
+                  <Receipt className="w-3 h-3" />
+                  {taxCount} Tax
+                </button>
+              )}
             </div>
           </div>
 
@@ -649,6 +666,7 @@ export function ReplayView({
                       nasdaqDailyByDate.get(tx.date) ?? nasdaqByYm.get(tx.ym)?.close ?? null;
                     const isBuy = tx.type === 'buy';
                     const isExpenseSell = tx.type === 'expense_sell';
+                    const isTax = tx.type === 'tax';
                     const isWait = tx.type === 'wait';
                     const isWithdrawal = tx.type === 'withdrawal';
                     const eqVal = realMode ? tx.equitiesReal : tx.equitiesNominal;
@@ -682,9 +700,11 @@ export function ReplayView({
                                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                                   : isWithdrawal
                                     ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                                    : isExpenseSell
-                                      ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
-                                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                    : isTax
+                                      ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                                      : isExpenseSell
+                                        ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                                        : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
                             }`}
                           >
                             {isBuy ? (
@@ -693,6 +713,8 @@ export function ReplayView({
                               <Clock className="w-3 h-3" />
                             ) : isWithdrawal ? (
                               <Wallet className="w-3 h-3" />
+                            ) : isTax ? (
+                              <Receipt className="w-3 h-3" />
                             ) : (
                               <ArrowUpRight className="w-3 h-3" />
                             )}
@@ -702,9 +724,11 @@ export function ReplayView({
                                 ? 'Wait'
                                 : isWithdrawal
                                   ? 'Withdraw'
-                                  : isExpenseSell
-                                    ? 'Exp Sell'
-                                    : 'Sell'}
+                                  : isTax
+                                    ? 'Tax'
+                                    : isExpenseSell
+                                      ? 'Exp Sell'
+                                      : 'Sell'}
                           </span>
                         </td>
                         <td className="py-2 px-3 align-top font-medium text-slate-200 whitespace-nowrap">
@@ -738,14 +762,50 @@ export function ReplayView({
                                   const gross = realMode ? item.grossReal : item.grossNominal;
                                   const net = realMode ? item.netReal : item.netNominal;
                                   const label = acctLabelMap[item.account];
-                                  return Math.abs(gross - net) > 1
-                                    ? `${label} ${formatCad(gross)} (net ${formatCad(net)})`
+                                  const taxAmt = gross - net;
+                                  return taxAmt > 1
+                                    ? `${label} ${formatCad(gross)} (net ${formatCad(net)}, tax ${formatCad(taxAmt)})`
                                     : `${label} ${formatCad(gross)}`;
                                 })
                                 .join(', ')}
                             </div>
                           )}
-                          {isWithdrawal && tx.remainingAccounts && (
+                          {isTax && tx.taxBreakdown && (
+                            <div className="text-[11px] text-indigo-200/90 mt-0.5">
+                              {[
+                                (realMode
+                                  ? tx.taxBreakdown.interestReal
+                                  : tx.taxBreakdown.interestNominal) > 1
+                                  ? `Interest ${formatCad(
+                                      realMode
+                                        ? tx.taxBreakdown.interestReal
+                                        : tx.taxBreakdown.interestNominal,
+                                    )}`
+                                  : null,
+                                (realMode
+                                  ? tx.taxBreakdown.dividendsReal
+                                  : tx.taxBreakdown.dividendsNominal) > 1
+                                  ? `Dividends ${formatCad(
+                                      realMode
+                                        ? tx.taxBreakdown.dividendsReal
+                                        : tx.taxBreakdown.dividendsNominal,
+                                    )}`
+                                  : null,
+                                (realMode
+                                  ? tx.taxBreakdown.realizedCapGainsReal
+                                  : tx.taxBreakdown.realizedCapGainsNominal) > 1
+                                  ? `Realized Cap Gains ${formatCad(
+                                      realMode
+                                        ? tx.taxBreakdown.realizedCapGainsReal
+                                        : tx.taxBreakdown.realizedCapGainsNominal,
+                                    )} (50% incl.)`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
+                          {(isWithdrawal || isTax) && tx.remainingAccounts && (
                             <div className="text-[11px] text-slate-400 mt-0.5">
                               Remaining: Non-Reg{' '}
                               {formatCad(
@@ -786,9 +846,11 @@ export function ReplayView({
                                 ? 'text-slate-500'
                                 : isWithdrawal
                                   ? 'text-sky-300'
-                                  : isExpenseSell
-                                    ? 'text-orange-300'
-                                    : 'text-rose-300'
+                                  : isTax
+                                    ? 'text-indigo-300'
+                                    : isExpenseSell
+                                      ? 'text-orange-300'
+                                      : 'text-rose-300'
                           }`}
                         >
                           {isWait

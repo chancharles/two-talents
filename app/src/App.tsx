@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, BookOpen, History, Loader2, Trophy } from 'lucide-react';
+import { BarChart3, BookOpen, History, Info, Loader2, Trophy } from 'lucide-react';
 import { GauntletView } from './components/GauntletView';
 import { ReplayView } from './components/ReplayView';
 import { Sidebar } from './components/Sidebar';
@@ -139,29 +139,60 @@ export function App() {
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Real vs Nominal Dollar Toggle */}
-            <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setRealMode(true)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
-                  realMode
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Today&apos;s Dollars (Real)
-              </button>
-              <button
-                type="button"
-                onClick={() => setRealMode(false)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
-                  !realMode
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Nominal Dollars
-              </button>
+            <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setRealMode(true)}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                    realMode
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Today&apos;s Dollars (Real)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRealMode(false)}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                    !realMode
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Nominal Dollars
+                </button>
+              </div>
+              <div className="relative group/realmode inline-flex items-center">
+                <button
+                  type="button"
+                  aria-label="Explain Today's Dollars vs Nominal Dollars"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 focus:text-emerald-300 focus:outline-none cursor-help"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 group-hover/realmode:opacity-100 group-focus-within/realmode:opacity-100 transition-opacity duration-150 fixed sm:absolute right-0 top-full mt-1.5 z-50 w-80 rounded-xl bg-slate-900 border border-slate-700 p-3 shadow-2xl text-[11px] text-slate-200 space-y-2 leading-relaxed"
+                >
+                  <div>
+                    <span className="font-semibold text-emerald-300">
+                      Today&apos;s Dollars (Real):
+                    </span>{' '}
+                    Divides future balances, spending, and transactions by cumulative inflation
+                    (<code className="text-slate-300">(1 + inflation)^years</code>) so you can see
+                    true purchasing power in Day-1 dollars.
+                  </div>
+                  <div>
+                    <span className="font-semibold text-sky-300">
+                      Nominal Dollars:
+                    </span>{' '}
+                    Shows actual future statement balances (including market growth, cash
+                    interest, and inflation-indexed expenses) without deflating for purchasing power.
+                  </div>
+                </div>
+              </div>
             </div>
 
             <button
