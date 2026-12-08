@@ -454,12 +454,6 @@ export function Sidebar({
             Uses Federal + {PROVINCE_LABELS[params.province]} progressive brackets (indexed to inflation, including Basic Personal Amount{params.province === 'QC' ? ' & 16.5% QC abatement' : ''}).{' '}
             <strong className="text-slate-200">Couple</strong> splits taxable income 50/50. Income stacks YTD across each 12-month year.
           </div>
-          <div>
-            <span className="font-semibold text-amber-300">Account Tax Rules:</span>{' '}
-            Non-Reg gains above starting cost basis are taxed at 50% inclusion on withdrawal;{' '}
-            <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
-            <strong className="text-slate-200">TFSA</strong> is 0%.
-          </div>
         </div>
       </CollapsibleSection>
 
@@ -606,6 +600,12 @@ export function Sidebar({
         </div>
 
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="font-semibold text-amber-300">Account Tax Rules:</span>{' '}
+            Non-Reg gains above starting cost basis are taxed at 50% inclusion on withdrawal;{' '}
+            <strong className="text-slate-200">RRSP</strong> is 100% taxable income;{' '}
+            <strong className="text-slate-200">TFSA</strong> is 0%.
+          </div>
           <div>
             <span className="font-semibold text-sky-300">CPP/OAS &amp; Other Income:</span>{' '}
             Annual government &amp; DB/company pension income in today&apos;s CAD, indexed to inflation, 100% taxable (fills bottom brackets first), and subtracted from expenses starting in each selected year.
