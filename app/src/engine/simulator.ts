@@ -134,6 +134,16 @@ export function getStartingInvestableCad(params: SimulationParams): number {
   );
 }
 
+function getEffectiveInitialWaitMonths(params: SimulationParams): number {
+  if (
+    params.marketTimingStrategy === 'dip_buy_ath_sell' ||
+    params.deploymentStrategy === 'all_cash'
+  ) {
+    return 0;
+  }
+  return Math.max(0, Math.min(6, Math.round(params.initialWaitMonths)));
+}
+
 function getTargetEquityWeight(params: SimulationParams, monthOffset: number): number {
   if (
     params.deploymentStrategy !== 'glidepath' ||
@@ -141,8 +151,10 @@ function getTargetEquityWeight(params: SimulationParams, monthOffset: number): n
   ) {
     return params.equityTargetPct;
   }
+  const waitMonths = getEffectiveInitialWaitMonths(params);
+  const elapsed = Math.max(0, monthOffset - waitMonths);
   const totalMonths = Math.max(1, params.glidepathYears * 12);
-  const progress = Math.min(1, monthOffset / totalMonths);
+  const progress = Math.min(1, elapsed / totalMonths);
   return (
     params.day1EquityPct +
     (params.equityTargetPct - params.day1EquityPct) * progress
@@ -425,7 +437,7 @@ interface StepMonthOutput {
 
 function applyScheduledDcaStep(
   params: SimulationParams,
-  monthOffset: number,
+  elapsedOffset: number,
   targetEqWeight: number,
   equities: number,
   undeployedCash: number,
@@ -433,8 +445,9 @@ function applyScheduledDcaStep(
 ): { equities: number; undeployedCash: number } {
   const stepInterval = Math.max(1, Math.min(12, Math.round(params.dcaStepMonths)));
   if (
-    monthOffset > params.dcaMonths ||
-    (monthOffset % stepInterval !== 0 && monthOffset !== params.dcaMonths)
+    elapsedOffset < 1 ||
+    elapsedOffset > params.dcaMonths ||
+    (elapsedOffset % stepInterval !== 0 && elapsedOffset !== params.dcaMonths)
   ) {
     return { equities, undeployedCash };
   }
@@ -444,10 +457,10 @@ function applyScheduledDcaStep(
     return { equities, undeployedCash };
   }
   const remainingSteps =
-    monthOffset >= params.dcaMonths
+    elapsedOffset >= params.dcaMonths
       ? 1
       : Math.floor(params.dcaMonths / stepInterval) -
-        Math.floor(monthOffset / stepInterval) +
+        Math.floor(elapsedOffset / stepInterval) +
         (params.dcaMonths % stepInterval !== 0 ? 1 : 0) +
         1;
   const step = remainingSteps <= 1 ? gap : gap / remainingSteps;
@@ -455,13 +468,13 @@ function applyScheduledDcaStep(
     Math.floor(params.dcaMonths / stepInterval) +
     (params.dcaMonths % stepInterval !== 0 ? 1 : 0);
   const stepNum =
-    monthOffset >= params.dcaMonths
+    elapsedOffset >= params.dcaMonths
       ? totalSteps
-      : Math.floor(monthOffset / stepInterval);
+      : Math.floor(elapsedOffset / stepInterval);
   const detail =
     stepInterval === 1
-      ? `Scheduled month ${Math.min(monthOffset, params.dcaMonths)}/${params.dcaMonths}`
-      : `Scheduled step ${stepNum}/${totalSteps} (mo ${monthOffset}/${params.dcaMonths}, every ${stepInterval}m)`;
+      ? `Scheduled month ${Math.min(elapsedOffset, params.dcaMonths)}/${params.dcaMonths}`
+      : `Scheduled step ${stepNum}/${totalSteps} (mo ${elapsedOffset}/${params.dcaMonths}, every ${stepInterval}m)`;
 
   if (step > 0) {
     const buyAmt = Math.min(undeployedCash, step);
@@ -489,24 +502,115 @@ function applyMonthlyDeployment(
   undeployedCash: number,
   tranchesTriggered: number,
   reentryRemaining: number,
+  hasReentered: boolean,
   onTrade?: TradeCallback,
 ): { equities: number; undeployedCash: number; tranchesTriggered: number } {
   if (
     reentryRemaining !== 0 ||
     params.marketTimingStrategy === 'dip_buy_ath_sell' ||
-    params.deploymentStrategy === 'all_cash' ||
+    params.deploymentStrategy === 'all_cash'
+  ) {
+    return { equities, undeployedCash, tranchesTriggered };
+  }
+
+  const waitMonths = getEffectiveInitialWaitMonths(params);
+  if (waitMonths > 0) {
+    if (monthOffset < waitMonths) {
+      return { equities, undeployedCash, tranchesTriggered };
+    }
+    if (monthOffset === waitMonths) {
+      if (!hasReentered) {
+        const investable = equities + undeployedCash;
+        const targetEqWeight = Math.max(0, Math.min(1, params.equityTargetPct));
+        const targetPctLabel = Math.round(targetEqWeight * 100);
+        if (params.deploymentStrategy === 'lump_sum') {
+          const diff = investable * targetEqWeight - equities;
+          if (Math.abs(diff) > 0.01) {
+            if (diff > 0) {
+              const buyAmt = Math.min(undeployedCash, diff);
+              equities += buyAmt;
+              undeployedCash -= buyAmt;
+              if (onTrade && buyAmt > 0.01) {
+                onTrade(
+                  'buy',
+                  buyAmt,
+                  'Initial Lump Sum',
+                  `After ${waitMonths}m wait → Target ${targetPctLabel}% equities`,
+                  equities,
+                  undeployedCash,
+                );
+              }
+            } else {
+              const sellAmt = Math.min(equities, -diff);
+              equities -= sellAmt;
+              undeployedCash += sellAmt;
+              if (onTrade && sellAmt > 0.01) {
+                onTrade(
+                  'sell',
+                  sellAmt,
+                  'Initial Trim to Target',
+                  `After ${waitMonths}m wait → Target ${targetPctLabel}% equities`,
+                  equities,
+                  undeployedCash,
+                );
+              }
+            }
+          }
+        } else {
+          const day1EqWeight = Math.max(0, Math.min(1, params.day1EquityPct));
+          const day1PctLabel = Math.round(day1EqWeight * 100);
+          const diff = investable * day1EqWeight - equities;
+          if (Math.abs(diff) > 0.01) {
+            if (diff > 0) {
+              const buyAmt = Math.min(undeployedCash, diff);
+              equities += buyAmt;
+              undeployedCash -= buyAmt;
+              if (onTrade && buyAmt > 0.01) {
+                onTrade(
+                  'buy',
+                  buyAmt,
+                  'Initial Equity Allocation',
+                  `After ${waitMonths}m wait → ${day1PctLabel}% initial (Target ${targetPctLabel}%)`,
+                  equities,
+                  undeployedCash,
+                );
+              }
+            } else {
+              const sellAmt = Math.min(equities, -diff);
+              equities -= sellAmt;
+              undeployedCash += sellAmt;
+              if (onTrade && sellAmt > 0.01) {
+                onTrade(
+                  'sell',
+                  sellAmt,
+                  'Initial Trim to Allocation',
+                  `After ${waitMonths}m wait → ${day1PctLabel}% initial (Target ${targetPctLabel}%)`,
+                  equities,
+                  undeployedCash,
+                );
+              }
+            }
+          }
+        }
+      }
+      return { equities, undeployedCash, tranchesTriggered };
+    }
+  }
+
+  if (
     params.deploymentStrategy === 'lump_sum' ||
     params.deploymentStrategy === 'glidepath'
   ) {
     return { equities, undeployedCash, tranchesTriggered };
   }
 
+  const elapsedOffset = monthOffset - waitMonths;
   const targetEqWeight = Math.max(0, Math.min(1, params.equityTargetPct));
 
   if (params.deploymentStrategy === 'dca') {
     const stepped = applyScheduledDcaStep(
       params,
-      monthOffset,
+      elapsedOffset,
       targetEqWeight,
       equities,
       undeployedCash,
@@ -544,7 +648,7 @@ function applyMonthlyDeployment(
     }
     const stepped = applyScheduledDcaStep(
       params,
-      monthOffset,
+      elapsedOffset,
       targetEqWeight,
       equities,
       undeployedCash,
@@ -859,11 +963,14 @@ function applyMonthlyCashflowsAndRebalance(input: {
   if (canRebalance && investableActive > 1) {
     const glidepathTotalMonths = Math.max(1, Math.round(params.glidepathYears * 12));
     const glidepathInterval = Math.max(1, Math.round(params.glidepathStepMonths));
+    const glidepathElapsed = monthOffset - getEffectiveInitialWaitMonths(params);
     const doGlidepathStep =
       params.deploymentStrategy === 'glidepath' &&
       params.marketTimingStrategy !== 'dip_buy_ath_sell' &&
-      monthOffset <= glidepathTotalMonths &&
-      (monthOffset % glidepathInterval === 0 || monthOffset === glidepathTotalMonths);
+      glidepathElapsed >= 1 &&
+      glidepathElapsed <= glidepathTotalMonths &&
+      (glidepathElapsed % glidepathInterval === 0 ||
+        glidepathElapsed === glidepathTotalMonths);
 
     const doRebalance =
       doGlidepathStep ||
@@ -1040,7 +1147,7 @@ function getInitialPortfolioAdjustment(params: SimulationParams): {
   undeployedCash: number;
   cashReserve: number;
   trade?: {
-    type: 'buy' | 'sell';
+    type: 'buy' | 'sell' | 'wait';
     amountNominal: number;
     reason: string;
     detail: string;
@@ -1059,6 +1166,21 @@ function getInitialPortfolioAdjustment(params: SimulationParams): {
       equities: startEquities,
       undeployedCash: startCash,
       cashReserve: params.cashReserveCad,
+    };
+  }
+
+  const waitMonths = getEffectiveInitialWaitMonths(params);
+  if (waitMonths > 0) {
+    return {
+      equities: startEquities,
+      undeployedCash: startCash,
+      cashReserve: params.cashReserveCad,
+      trade: {
+        type: 'wait',
+        amountNominal: 0,
+        reason: 'Initial Wait Period',
+        detail: `Waiting ${waitMonths} ${waitMonths === 1 ? 'mo' : 'mos'} before first allocation`,
+      },
     };
   }
 
@@ -1398,6 +1520,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     undeployedCash,
     tranchesTriggered,
     reentryMonthsRemaining + reentrySpreadRemaining,
+    hasReentered,
     onTrade,
   );
   if (deployed.equities < eqBeforeDep - 0.01) {
@@ -1414,13 +1537,15 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
   undeployedCash = deployed.undeployedCash;
   tranchesTriggered = deployed.tranchesTriggered;
 
+  const waitMonths = getEffectiveInitialWaitMonths(params);
   const canRebalance =
     reentryMonthsRemaining + reentrySpreadRemaining === 0 &&
+    monthOffset >= waitMonths &&
     params.marketTimingStrategy !== 'dip_buy_ath_sell' &&
     (params.deploymentStrategy !== 'all_cash' || hasReentered) &&
     ((params.deploymentStrategy !== 'dca' &&
       params.deploymentStrategy !== 'drawdown_tranches') ||
-      monthOffset > params.dcaMonths);
+      monthOffset > waitMonths + params.dcaMonths);
 
   // 3-6. Cashflows, Guardrails, Refill & Rebalancing
   const cashflowOut = applyMonthlyCashflowsAndRebalance({
@@ -1920,13 +2045,15 @@ function simulateCohortDaily(
       dipBuyAthSellState = updated.state;
     }
 
+    const waitMonthsDaily = getEffectiveInitialWaitMonths(params);
     const canRebalanceDaily =
       reentryDaysRemaining + reentrySpreadMonthsRemaining === 0 &&
+      monthOffset >= waitMonthsDaily &&
       params.marketTimingStrategy !== 'dip_buy_ath_sell' &&
       (params.deploymentStrategy !== 'all_cash' || hasReentered) &&
       ((params.deploymentStrategy !== 'dca' &&
         params.deploymentStrategy !== 'drawdown_tranches') ||
-        monthOffset >= params.dcaMonths);
+        monthOffset >= waitMonthsDaily + params.dcaMonths);
 
     // Intra-month threshold rebalancing if not month-end
     if (
@@ -1992,6 +2119,7 @@ function simulateCohortDaily(
         undeployedCash,
         tranchesTriggered,
         reentryDaysRemaining + reentrySpreadMonthsRemaining,
+        hasReentered,
         recordDailyTrade,
       );
       if (deployed.equities < eqBeforeDep - 0.01) {
@@ -2010,11 +2138,12 @@ function simulateCohortDaily(
 
       const canRebalanceMonthEnd =
         reentryDaysRemaining + reentrySpreadMonthsRemaining === 0 &&
+        monthOffset >= waitMonthsDaily &&
         params.marketTimingStrategy !== 'dip_buy_ath_sell' &&
         (params.deploymentStrategy !== 'all_cash' || hasReentered) &&
         ((params.deploymentStrategy !== 'dca' &&
           params.deploymentStrategy !== 'drawdown_tranches') ||
-          monthOffset > params.dcaMonths);
+          monthOffset > waitMonthsDaily + params.dcaMonths);
 
       const cashflowOut = applyMonthlyCashflowsAndRebalance({
         params,
@@ -2591,17 +2720,21 @@ function formatDeploymentLabel(
   deploymentStrategy: DeploymentStrategy,
   baseParams: SimulationParams,
 ): string {
+  const waitSuffix =
+    deploymentStrategy !== 'all_cash' && baseParams.initialWaitMonths > 0
+      ? `, wait ${baseParams.initialWaitMonths}m`
+      : '';
   switch (deploymentStrategy) {
     case 'lump_sum':
-      return 'Lump Sum to Target';
+      return `Lump Sum to Target${waitSuffix}`;
     case 'all_cash':
       return 'Hold Current Allocation';
     case 'dca':
-      return `DCA to Target (${baseParams.dcaMonths}m${baseParams.dcaStepMonths > 1 ? `/${baseParams.dcaStepMonths}m` : ''})`;
+      return `DCA to Target (${baseParams.dcaMonths}m${baseParams.dcaStepMonths > 1 ? `/${baseParams.dcaStepMonths}m` : ''}${waitSuffix})`;
     case 'drawdown_tranches':
-      return `DCA + Dip Accel (${Math.round(baseParams.day1EquityPct * 100)}% Day 1, ${baseParams.dcaMonths}m${baseParams.dcaStepMonths > 1 ? `/${baseParams.dcaStepMonths}m` : ''})`;
+      return `DCA + Dip Accel (${Math.round(baseParams.day1EquityPct * 100)}% Day 1, ${baseParams.dcaMonths}m${baseParams.dcaStepMonths > 1 ? `/${baseParams.dcaStepMonths}m` : ''}${waitSuffix})`;
     case 'glidepath':
-      return `Glidepath (${Math.round(baseParams.day1EquityPct * 100)}%→${Math.round(baseParams.equityTargetPct * 100)}%, ${baseParams.glidepathYears}y)`;
+      return `Glidepath (${Math.round(baseParams.day1EquityPct * 100)}%→${Math.round(baseParams.equityTargetPct * 100)}%, ${baseParams.glidepathYears}y${waitSuffix})`;
   }
 }
 
@@ -2788,22 +2921,26 @@ function formatGridEntryLabel(p: SimulationParams): string {
         ? ' [100% NDX]'
         : ` [${100 - ndxPct}/${ndxPct} S&P/NDX]`;
 
+  const waitTag =
+    p.deploymentStrategy !== 'all_cash' && p.initialWaitMonths > 0
+      ? `, wait ${p.initialWaitMonths}m`
+      : '';
   let depLabel: string;
   switch (p.deploymentStrategy) {
     case 'lump_sum':
-      depLabel = `Lump Sum (${eqPct}% Eq)`;
+      depLabel = `Lump Sum (${eqPct}% Eq${waitTag})`;
       break;
     case 'all_cash':
       depLabel = `Hold Current`;
       break;
     case 'dca':
-      depLabel = `DCA (${day1Pct}%→${eqPct}%, ${p.dcaMonths}m${p.dcaStepMonths > 1 ? `/${p.dcaStepMonths}m` : ''})`;
+      depLabel = `DCA (${day1Pct}%→${eqPct}%, ${p.dcaMonths}m${p.dcaStepMonths > 1 ? `/${p.dcaStepMonths}m` : ''}${waitTag})`;
       break;
     case 'drawdown_tranches':
-      depLabel = `DCA+Dip (${day1Pct}%→${eqPct}%, ${p.dcaMonths}m${p.dcaStepMonths > 1 ? `/${p.dcaStepMonths}m` : ''})`;
+      depLabel = `DCA+Dip (${day1Pct}%→${eqPct}%, ${p.dcaMonths}m${p.dcaStepMonths > 1 ? `/${p.dcaStepMonths}m` : ''}${waitTag})`;
       break;
     case 'glidepath':
-      depLabel = `Glidepath (${day1Pct}%→${eqPct}%, ${p.glidepathYears}y/${p.glidepathStepMonths}m)`;
+      depLabel = `Glidepath (${day1Pct}%→${eqPct}%, ${p.glidepathYears}y/${p.glidepathStepMonths}m${waitTag})`;
       break;
   }
 
@@ -2875,6 +3012,9 @@ export function buildDeploymentGridEntries(
     ) {
       parts.push(`reb:${merged.rebalanceMode}`);
     }
+    if (timing !== 'dip_buy_ath_sell' && dep !== 'all_cash') {
+      parts.push(`iw:${merged.initialWaitMonths}`);
+    }
     if (
       timing !== 'dip_buy_ath_sell' &&
       (dep === 'dca' || dep === 'drawdown_tranches' || dep === 'glidepath')
@@ -2938,6 +3078,7 @@ export function buildDeploymentGridEntries(
       equityTargetPct: baseParams.equityTargetPct,
       nasdaqEquityPct: p1NdxPct,
       rebalanceMode: baseParams.rebalanceMode,
+      initialWaitMonths: baseParams.initialWaitMonths,
       day1EquityPct: baseParams.day1EquityPct,
       dcaMonths: baseParams.dcaMonths,
       dcaStepMonths: baseParams.dcaStepMonths,
@@ -2985,16 +3126,20 @@ export function buildDeploymentGridEntries(
     eqPct > 0 && eqPct < 1 ? ['annual', 'none'] : [baseParams.rebalanceMode];
 
   // Phase 2: Buy & Hold + Dip Buy -> ATH Sell across all relevant sliders
+  const lumpSumWaitOptions = [0, 1, 2, 3, 4, 5, 6];
   for (const equityTargetPct of allEquityTargets) {
     for (const nasdaqEquityPct of p2Splits) {
       for (const rebalanceMode of getRebModes(equityTargetPct)) {
-        addEntry({
-          deploymentStrategy: 'lump_sum',
-          marketTimingStrategy: 'buy_and_hold',
-          equityTargetPct,
-          nasdaqEquityPct,
-          rebalanceMode,
-        });
+        for (const initialWaitMonths of lumpSumWaitOptions) {
+          addEntry({
+            deploymentStrategy: 'lump_sum',
+            marketTimingStrategy: 'buy_and_hold',
+            equityTargetPct,
+            nasdaqEquityPct,
+            rebalanceMode,
+            initialWaitMonths,
+          });
+        }
       }
     }
   }
@@ -3026,24 +3171,28 @@ export function buildDeploymentGridEntries(
   const day1Options = [0, 0.2, 0.4, 0.6, 0.8, 1.0];
   const dcaWindowOptions = [6, 12, 24, 36, 48];
   const dcaStepOptions = [1, 3, 6, 12];
+  const p2WaitOptions = [0, 3, 6];
   for (const dep of ['dca', 'drawdown_tranches'] as const) {
     for (const equityTargetPct of dcaEqTargets) {
       for (const nasdaqEquityPct of p34Splits) {
         for (const rebalanceMode of getRebModes(equityTargetPct)) {
-          for (const day1EquityPct of day1Options) {
-            for (const dcaMonths of dcaWindowOptions) {
-              for (const dcaStepMonths of dcaStepOptions) {
-                if (dcaStepMonths > dcaMonths) continue;
-                addEntry({
-                  deploymentStrategy: dep,
-                  marketTimingStrategy: 'buy_and_hold',
-                  equityTargetPct,
-                  nasdaqEquityPct,
-                  rebalanceMode,
-                  day1EquityPct,
-                  dcaMonths,
-                  dcaStepMonths,
-                });
+          for (const initialWaitMonths of p2WaitOptions) {
+            for (const day1EquityPct of day1Options) {
+              for (const dcaMonths of dcaWindowOptions) {
+                for (const dcaStepMonths of dcaStepOptions) {
+                  if (dcaStepMonths > dcaMonths) continue;
+                  addEntry({
+                    deploymentStrategy: dep,
+                    marketTimingStrategy: 'buy_and_hold',
+                    equityTargetPct,
+                    nasdaqEquityPct,
+                    rebalanceMode,
+                    initialWaitMonths,
+                    day1EquityPct,
+                    dcaMonths,
+                    dcaStepMonths,
+                  });
+                }
               }
             }
           }
@@ -3057,19 +3206,22 @@ export function buildDeploymentGridEntries(
   for (const equityTargetPct of dcaEqTargets) {
     for (const nasdaqEquityPct of p34Splits) {
       for (const rebalanceMode of getRebModes(equityTargetPct)) {
-        for (const day1EquityPct of day1Options) {
-          for (const glidepathYears of glideYearsOptions) {
-            for (const glidepathStepMonths of glideStepsOptions) {
-              addEntry({
-                deploymentStrategy: 'glidepath',
-                marketTimingStrategy: 'buy_and_hold',
-                equityTargetPct,
-                nasdaqEquityPct,
-                rebalanceMode,
-                day1EquityPct,
-                glidepathYears,
-                glidepathStepMonths,
-              });
+        for (const initialWaitMonths of p2WaitOptions) {
+          for (const day1EquityPct of day1Options) {
+            for (const glidepathYears of glideYearsOptions) {
+              for (const glidepathStepMonths of glideStepsOptions) {
+                addEntry({
+                  deploymentStrategy: 'glidepath',
+                  marketTimingStrategy: 'buy_and_hold',
+                  equityTargetPct,
+                  nasdaqEquityPct,
+                  rebalanceMode,
+                  initialWaitMonths,
+                  day1EquityPct,
+                  glidepathYears,
+                  glidepathStepMonths,
+                });
+              }
             }
           }
         }
@@ -3090,27 +3242,31 @@ export function buildDeploymentGridEntries(
     [12, 6],
   ];
   for (const dep of ['lump_sum', 'all_cash'] as const) {
+    const p3Waits = dep === 'lump_sum' ? [0, 3, 6] : [0];
     for (const equityTargetPct of exitEqTargets) {
       for (const nasdaqEquityPct of p34Splits) {
         for (const rebalanceMode of getRebModes(equityTargetPct)) {
-          for (const drawdownExitDropPct of exitDrops) {
-            for (const drawdownExitReentryMonths of exitWaits) {
-              for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of exitSpreadPairs) {
-                for (const athTriggerIndex of athIndices) {
-                  for (const drawdownReference of peakRefs) {
-                    addEntry({
-                      deploymentStrategy: dep,
-                      marketTimingStrategy: 'drawdown_exit',
-                      equityTargetPct,
-                      nasdaqEquityPct,
-                      rebalanceMode,
-                      drawdownExitDropPct,
-                      drawdownExitReentryMonths,
-                      drawdownExitSpreadMonths,
-                      drawdownExitSpreadStepMonths,
-                      athTriggerIndex,
-                      drawdownReference,
-                    });
+          for (const initialWaitMonths of p3Waits) {
+            for (const drawdownExitDropPct of exitDrops) {
+              for (const drawdownExitReentryMonths of exitWaits) {
+                for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of exitSpreadPairs) {
+                  for (const athTriggerIndex of athIndices) {
+                    for (const drawdownReference of peakRefs) {
+                      addEntry({
+                        deploymentStrategy: dep,
+                        marketTimingStrategy: 'drawdown_exit',
+                        equityTargetPct,
+                        nasdaqEquityPct,
+                        rebalanceMode,
+                        initialWaitMonths,
+                        drawdownExitDropPct,
+                        drawdownExitReentryMonths,
+                        drawdownExitSpreadMonths,
+                        drawdownExitSpreadStepMonths,
+                        athTriggerIndex,
+                        drawdownReference,
+                      });
+                    }
                   }
                 }
               }
@@ -3126,6 +3282,7 @@ export function buildDeploymentGridEntries(
   const p4Day1Options = [0, 0.4, 0.8];
   const p4Drops = [0.1, 0.2, 0.3];
   const p4Waits = [3, 6, 12];
+  const p4InitialWaits = [0, 6];
   const p4SpreadPairs: Array<[number, number]> = [
     [1, 1],
     [6, 1],
@@ -3135,30 +3292,33 @@ export function buildDeploymentGridEntries(
     for (const equityTargetPct of p4EqTargets) {
       for (const nasdaqEquityPct of p34Splits) {
         for (const rebalanceMode of getP4RebModes(equityTargetPct)) {
-          for (const day1EquityPct of p4Day1Options) {
-            for (const dcaMonths of [12, 24, 48]) {
-              for (const dcaStepMonths of [1, 12]) {
-                for (const drawdownExitDropPct of p4Drops) {
-                  for (const drawdownExitReentryMonths of p4Waits) {
-                    for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of p4SpreadPairs) {
-                      for (const athTriggerIndex of athIndices) {
-                        for (const drawdownReference of peakRefs) {
-                          addEntry({
-                            deploymentStrategy: dep,
-                            marketTimingStrategy: 'drawdown_exit',
-                            equityTargetPct,
-                            nasdaqEquityPct,
-                            rebalanceMode,
-                            day1EquityPct,
-                            dcaMonths,
-                            dcaStepMonths,
-                            drawdownExitDropPct,
-                            drawdownExitReentryMonths,
-                            drawdownExitSpreadMonths,
-                            drawdownExitSpreadStepMonths,
-                            athTriggerIndex,
-                            drawdownReference,
-                          });
+          for (const initialWaitMonths of p4InitialWaits) {
+            for (const day1EquityPct of p4Day1Options) {
+              for (const dcaMonths of [12, 24, 48]) {
+                for (const dcaStepMonths of [1, 12]) {
+                  for (const drawdownExitDropPct of p4Drops) {
+                    for (const drawdownExitReentryMonths of p4Waits) {
+                      for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of p4SpreadPairs) {
+                        for (const athTriggerIndex of athIndices) {
+                          for (const drawdownReference of peakRefs) {
+                            addEntry({
+                              deploymentStrategy: dep,
+                              marketTimingStrategy: 'drawdown_exit',
+                              equityTargetPct,
+                              nasdaqEquityPct,
+                              rebalanceMode,
+                              initialWaitMonths,
+                              day1EquityPct,
+                              dcaMonths,
+                              dcaStepMonths,
+                              drawdownExitDropPct,
+                              drawdownExitReentryMonths,
+                              drawdownExitSpreadMonths,
+                              drawdownExitSpreadStepMonths,
+                              athTriggerIndex,
+                              drawdownReference,
+                            });
+                          }
                         }
                       }
                     }
@@ -3175,30 +3335,33 @@ export function buildDeploymentGridEntries(
   for (const equityTargetPct of p4EqTargets) {
     for (const nasdaqEquityPct of p34Splits) {
       for (const rebalanceMode of getP4RebModes(equityTargetPct)) {
-        for (const day1EquityPct of p4Day1Options) {
-          for (const glidepathYears of [5, 10, 20]) {
-            for (const glidepathStepMonths of [1, 12]) {
-              for (const drawdownExitDropPct of p4Drops) {
-                for (const drawdownExitReentryMonths of p4Waits) {
-                  for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of p4SpreadPairs) {
-                    for (const athTriggerIndex of athIndices) {
-                      for (const drawdownReference of peakRefs) {
-                        addEntry({
-                          deploymentStrategy: 'glidepath',
-                          marketTimingStrategy: 'drawdown_exit',
-                          equityTargetPct,
-                          nasdaqEquityPct,
-                          rebalanceMode,
-                          day1EquityPct,
-                          glidepathYears,
-                          glidepathStepMonths,
-                          drawdownExitDropPct,
-                          drawdownExitReentryMonths,
-                          drawdownExitSpreadMonths,
-                          drawdownExitSpreadStepMonths,
-                          athTriggerIndex,
-                          drawdownReference,
-                        });
+        for (const initialWaitMonths of p4InitialWaits) {
+          for (const day1EquityPct of p4Day1Options) {
+            for (const glidepathYears of [5, 10, 20]) {
+              for (const glidepathStepMonths of [1, 12]) {
+                for (const drawdownExitDropPct of p4Drops) {
+                  for (const drawdownExitReentryMonths of p4Waits) {
+                    for (const [drawdownExitSpreadMonths, drawdownExitSpreadStepMonths] of p4SpreadPairs) {
+                      for (const athTriggerIndex of athIndices) {
+                        for (const drawdownReference of peakRefs) {
+                          addEntry({
+                            deploymentStrategy: 'glidepath',
+                            marketTimingStrategy: 'drawdown_exit',
+                            equityTargetPct,
+                            nasdaqEquityPct,
+                            rebalanceMode,
+                            initialWaitMonths,
+                            day1EquityPct,
+                            glidepathYears,
+                            glidepathStepMonths,
+                            drawdownExitDropPct,
+                            drawdownExitReentryMonths,
+                            drawdownExitSpreadMonths,
+                            drawdownExitSpreadStepMonths,
+                            athTriggerIndex,
+                            drawdownReference,
+                          });
+                        }
                       }
                     }
                   }

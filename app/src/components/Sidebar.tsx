@@ -782,7 +782,11 @@ export function Sidebar({
             }
             className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <option value="lump_sum">Lump Sum to Target Allocation (Day 1)</option>
+            <option value="lump_sum">
+              {params.initialWaitMonths === 0
+                ? 'Lump Sum to Target Allocation (Day 1)'
+                : `Lump Sum to Target Allocation (Month ${params.initialWaitMonths})`}
+            </option>
             <option value="all_cash">Hold Current Allocation (Stay Put)</option>
             <option value="dca">Time-Based DCA to Target Allocation</option>
             <option value="drawdown_tranches">
@@ -799,6 +803,22 @@ export function Sidebar({
           )}
         </label>
 
+        {!isDipBuyAthSell && params.deploymentStrategy !== 'all_cash' && (
+          <SliderField
+            label="Initial Wait Before First Allocation"
+            display={
+              params.initialWaitMonths === 0
+                ? '0 mos (Day 1)'
+                : `${params.initialWaitMonths} ${params.initialWaitMonths === 1 ? 'mo' : 'mos'}`
+            }
+            min={0}
+            max={6}
+            step={1}
+            value={params.initialWaitMonths}
+            onChange={(v) => update('initialWaitMonths', v)}
+          />
+        )}
+
         {!isDipBuyAthSell &&
           (params.deploymentStrategy === 'dca' ||
             params.deploymentStrategy === 'drawdown_tranches' ||
@@ -806,10 +826,18 @@ export function Sidebar({
             const deltaPct = Math.round(
               (params.day1EquityPct - params.currentEquityPct) * 100,
             );
+            const timingPhrase =
+              params.initialWaitMonths === 0
+                ? 'on Day 1'
+                : `at Month ${params.initialWaitMonths}`;
             return (
               <div className="space-y-1">
                 <SliderField
-                  label="Day 1 Equity Allocation"
+                  label={
+                    params.initialWaitMonths === 0
+                      ? 'Day 1 Equity Allocation'
+                      : `Initial Equity Allocation (Month ${params.initialWaitMonths})`
+                  }
                   display={`${Math.round(params.day1EquityPct * 100)}%`}
                   min={0}
                   max={1}
@@ -820,8 +848,8 @@ export function Sidebar({
                 {deltaPct !== 0 && (
                   <p className="text-[10px] text-slate-400 leading-snug">
                     {deltaPct > 0
-                      ? `Buys +${deltaPct}% into equities on Day 1 from Current Allocation.`
-                      : `Sells ${Math.abs(deltaPct)}% of equities into cash on Day 1 from Current Allocation.`}
+                      ? `Buys +${deltaPct}% into equities ${timingPhrase} from Current Allocation.`
+                      : `Sells ${Math.abs(deltaPct)}% of equities into cash ${timingPhrase} from Current Allocation.`}
                   </p>
                 )}
               </div>

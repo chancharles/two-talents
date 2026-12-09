@@ -129,6 +129,7 @@ export interface SimulationParams {
 
   // Strategy Controls
   deploymentStrategy: DeploymentStrategy;
+  initialWaitMonths: number;
   dcaMonths: number;
   dcaStepMonths: number;
   day1EquityPct: number;

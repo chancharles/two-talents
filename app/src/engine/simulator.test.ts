@@ -1369,4 +1369,131 @@ describe('S&P 500 Simulation Engine', () => {
     expect(hasDcaStep).toBe(true);
     expect(hasSpreadStep).toBe(true);
   });
+
+  it('supports initialWaitMonths (0-6) for lump_sum, dca, and glidepath while ignoring it for all_cash', () => {
+    const idx1995 = findIndexByYm(series, '1995-01');
+    const dailySeries = buildDailySeries(raw);
+
+    // 1. Lump Sum with 6-month initial wait (monthly & daily)
+    for (const granularity of ['monthly', 'daily'] as const) {
+      const res = simulateCohort(
+        series,
+        idx1995,
+        {
+          ...TEST_PARAMS,
+          horizonYears: 3,
+          currentEquityPct: 0,
+          equityTargetPct: 0.8,
+          deploymentStrategy: 'lump_sum',
+          initialWaitMonths: 6,
+          marketTimingStrategy: 'buy_and_hold',
+          simulationGranularity: granularity,
+        },
+        granularity === 'daily' ? dailySeries : undefined,
+        { recordTransactions: true },
+      );
+      expect(res.snapshots[0].equitiesNominal).toBe(0);
+      expect(res.snapshots[5].equitiesNominal).toBe(0);
+      expect(res.snapshots[6].equitiesNominal).toBeGreaterThan(0);
+      const txs = res.transactions ?? [];
+      expect(txs[0].type).toBe('wait');
+      expect(txs[0].reason).toBe('Initial Wait Period');
+      const lumpTx = txs.find((t) => t.reason === 'Initial Lump Sum');
+      expect(lumpTx?.ym).toBe('1995-07');
+    }
+
+    // 2. DCA with 3-month initial wait, 12m window, 6m step frequency
+    const dcaWait = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        currentEquityPct: 0,
+        day1EquityPct: 0.2,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'dca',
+        initialWaitMonths: 3,
+        dcaMonths: 12,
+        dcaStepMonths: 6,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    const dcaTxs = dcaWait.transactions ?? [];
+    expect(dcaTxs.find((t) => t.reason === 'Initial Equity Allocation')?.ym).toBe(
+      '1995-04',
+    );
+    expect(
+      dcaTxs.filter((t) => t.reason === 'DCA Tranche').map((t) => t.ym),
+    ).toEqual(['1995-10', '1996-04']);
+
+    // 3. Glidepath with 6-month initial wait
+    const glideWait = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        currentEquityPct: 0,
+        day1EquityPct: 0.4,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'glidepath',
+        initialWaitMonths: 6,
+        glidepathYears: 2,
+        glidepathStepMonths: 12,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    expect(glideWait.snapshots[5].equitiesNominal).toBe(0);
+    expect(glideWait.snapshots[6].equitiesNominal).toBeGreaterThan(0);
+    expect(
+      (glideWait.transactions ?? []).find(
+        (t) => t.reason === 'Initial Equity Allocation',
+      )?.ym,
+    ).toBe('1995-07');
+
+    // 4. Hold Current Allocation (all_cash) ignores initialWaitMonths
+    const allCashWait = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        currentEquityPct: 0,
+        deploymentStrategy: 'all_cash',
+        initialWaitMonths: 6,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    expect(
+      (allCashWait.transactions ?? []).some(
+        (t) => t.reason === 'Initial Wait Period',
+      ),
+    ).toBe(false);
+
+    // 5. Find Best Strategy grid includes initialWaitMonths for non-all_cash
+    const entries = buildDeploymentGridEntries(TEST_PARAMS, 2000, 'sp500');
+    expect(
+      entries.some(
+        (e) =>
+          e.deploymentStrategy === 'lump_sum' && e.patch.initialWaitMonths === 6,
+      ),
+    ).toBe(true);
+    expect(
+      entries.some(
+        (e) =>
+          e.deploymentStrategy === 'all_cash' &&
+          (e.patch.initialWaitMonths ?? 0) > 0,
+      ),
+    ).toBe(false);
+  });
 });

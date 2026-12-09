@@ -132,6 +132,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
       'deploymentStrategy',
       DEPLOYMENT_STRATEGIES,
     ),
+    initialWaitMonths: readFiniteNumber(obj, 'initialWaitMonths'),
     dcaMonths: readFiniteNumber(obj, 'dcaMonths'),
     dcaStepMonths: readFiniteNumber(obj, 'dcaStepMonths'),
     day1EquityPct: readFiniteNumber(obj, 'day1EquityPct'),

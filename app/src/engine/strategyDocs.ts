@@ -88,10 +88,10 @@ export const CASH_RESERVE_MODE_DOCS: Record<CashReserveMode, SimpleDoc> = {
 
 export const DEPLOYMENT_STRATEGY_DOCS: Record<DeploymentStrategy, SimpleDoc> = {
   lump_sum: {
-    title: 'Lump Sum to Target Allocation (Day 1)',
-    tagline: 'Immediately adjust from Current Allocation to Target Equity % on Day 1.',
+    title: 'Lump Sum to Target Allocation',
+    tagline: 'Adjust from Current Allocation to Target Equity % on Day 1 (or after optional wait).',
     summary:
-      'Buys or sells on Day 1 (Month 0) to reach your Target Equity / Cash split immediately, with the first market return accruing in the following month. Highest historical median wealth, with greater sensitivity to an immediate Year-1 crash.',
+      'Buys or sells on Day 1 (or after an optional 0–6 month waiting period) to reach your Target Equity / Cash split immediately. Highest historical median wealth, with greater sensitivity to an immediate Year-1 crash.',
   },
   all_cash: {
     title: 'Hold Current Allocation (Stay Put)',
@@ -101,21 +101,21 @@ export const DEPLOYMENT_STRATEGY_DOCS: Record<DeploymentStrategy, SimpleDoc> = {
   },
   dca: {
     title: 'Time-Based DCA to Target Allocation',
-    tagline: 'Adjust to Day 1 Equity Allocation, then phase evenly to Target Equity % over N months.',
+    tagline: 'Adjust to Initial Equity Allocation, then phase evenly to Target Equity % over N months.',
     summary:
-      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation, then phases the remaining gap to your Target Equity Allocation in equal tranches at your chosen step frequency (monthly to annually) over your DCA window (e.g., 24 months), holding non-equity funds in Cash.',
+      'After an optional 0–6 month initial wait, buys or sells to reach your Initial Equity Allocation, then phases the remaining gap to your Target Equity Allocation in equal tranches at your chosen step frequency (monthly to annually) over your DCA window (e.g., 24 months), holding non-equity funds in Cash.',
   },
   drawdown_tranches: {
     title: 'DCA + Dip Acceleration to Target Allocation',
-    tagline: 'Adjust to Day 1 Equity Allocation (default 40%); DCA to Target + accelerate on dips.',
+    tagline: 'Adjust to Initial Equity Allocation (default 40%); DCA to Target + accelerate on dips.',
     summary:
-      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation (default 40%) and phases the remaining gap to Target Equity % at your chosen step frequency (monthly to annually) over your window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
+      'After an optional 0–6 month initial wait, buys or sells to reach your Initial Equity Allocation (default 40%) and phases the remaining gap to Target Equity % at your chosen step frequency (monthly to annually) over your window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
   },
   glidepath: {
-    title: 'Rising Equity Glidepath (Day 1 → Target)',
-    tagline: 'Start at Day 1 Equity Allocation (default 40%), step up linearly to Target Equity % over N yrs.',
+    title: 'Rising Equity Glidepath (Initial → Target)',
+    tagline: 'Start at Initial Equity Allocation (default 40%), step up linearly to Target Equity % over N yrs.',
     summary:
-      'Adjusts on Day 1 to your Day 1 Equity Allocation (default 40% equities / 60% cash), then linearly shifts Cash into Equities toward your Target Equity % over the glidepath duration (default 10 years, e.g. +3.5%/yr from 40% → 75%). Shifts occur automatically at your configured step frequency (monthly to annually), suppressing early Sequence of Returns Risk.',
+      'After an optional 0–6 month initial wait, adjusts to your Initial Equity Allocation (default 40% equities / 60% cash), then linearly shifts Cash into Equities toward your Target Equity % over the glidepath duration (default 10 years, e.g. +3.5%/yr from 40% → 75%). Shifts occur automatically at your configured step frequency (monthly to annually), suppressing early Sequence of Returns Risk.',
   },
 };
 

@@ -24,6 +24,7 @@
   "mer": 0.002,
   "rebalanceMode": "annual",
   "deploymentStrategy": "lump_sum",
+  "initialWaitMonths": 0,
   "dcaMonths": 24,
   "dcaStepMonths": 1,
   "day1EquityPct": 0.4,
