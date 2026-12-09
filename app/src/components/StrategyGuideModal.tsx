@@ -403,6 +403,31 @@ export function StrategyGuideModal({
                             accentClassName="accent-amber-500"
                           />
                         </div>
+                        {params.drawdownExitSpreadMonths > 1 && (
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                              <span className="text-slate-300">Buy-Back Step Frequency</span>
+                              <span className="font-semibold text-amber-300">
+                                Every {params.drawdownExitSpreadStepMonths}{' '}
+                                {params.drawdownExitSpreadStepMonths === 1 ? 'mo' : 'mos'}
+                              </span>
+                            </div>
+                            <RangeSlider
+                              min={1}
+                              max={12}
+                              step={1}
+                              value={params.drawdownExitSpreadStepMonths}
+                              onChange={(value) =>
+                                onChangeParams({
+                                  ...params,
+                                  drawdownExitSpreadStepMonths: value,
+                                })
+                              }
+                              ariaLabel="Buy-Back Step Frequency"
+                              accentClassName="accent-amber-500"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

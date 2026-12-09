@@ -130,6 +130,7 @@ export interface SimulationParams {
   // Strategy Controls
   deploymentStrategy: DeploymentStrategy;
   dcaMonths: number;
+  dcaStepMonths: number;
   day1EquityPct: number;
   glidepathYears: number;
   glidepathStepMonths: number;
@@ -143,6 +144,7 @@ export interface SimulationParams {
   drawdownExitDropPct: number;
   drawdownExitReentryMonths: number;
   drawdownExitSpreadMonths: number;
+  drawdownExitSpreadStepMonths: number;
   simulationGranularity: SimulationGranularity;
   withdrawalOrder: AccountType[];
 }
@@ -242,7 +244,9 @@ export interface CohortResult {
   startingInvestableCad: number;
   endingTotalNominal: number;
   endingTotalReal: number;
+  minTotalNominal: number;
   minTotalReal: number;
+  tightMonths: number;
   maxRealPortfolioDrawdown: number;
   maxSp500DrawdownY1to5: number;
   maxSp500DrawdownY1to10: number;

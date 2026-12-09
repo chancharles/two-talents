@@ -1182,4 +1182,191 @@ describe('S&P 500 Simulation Engine', () => {
       res.snapshots[11].nonRegNominal,
     );
   });
+
+  it('tracks minTotalNominal and tightMonths (<45% starting real) in monthly and daily modes', () => {
+    const idx2000 = findIndexByYm(series, '2000-01');
+    const tightMonthly = simulateCohort(series, idx2000, {
+      ...TEST_PARAMS,
+      horizonYears: 25,
+      deploymentStrategy: 'dca',
+      dcaMonths: 24,
+      day1EquityPct: 0.05,
+      equityTargetPct: 1,
+      marketTimingStrategy: 'buy_and_hold',
+      simulationGranularity: 'monthly',
+    });
+    expect(tightMonthly.minTotalReal).toBeLessThan(tightMonthly.startingTotalCad * 0.45);
+    expect(tightMonthly.minTotalNominal).toBeGreaterThan(0);
+    expect(tightMonthly.tightMonths).toBeGreaterThan(0);
+
+    const dailySeries = buildDailySeries(raw);
+    const tightDaily = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 25,
+        deploymentStrategy: 'dca',
+        dcaMonths: 24,
+        day1EquityPct: 0.05,
+        equityTargetPct: 1,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'daily',
+      },
+      dailySeries,
+    );
+    expect(tightDaily.minTotalReal).toBeLessThan(tightDaily.startingTotalCad * 0.45);
+    expect(tightDaily.minTotalNominal).toBeGreaterThan(0);
+    expect(tightDaily.tightMonths).toBeGreaterThan(0);
+
+    const idx2010 = findIndexByYm(series, '2010-01');
+    const comfortable = simulateCohort(series, idx2010, {
+      ...TEST_PARAMS,
+      horizonYears: 10,
+      deploymentStrategy: 'lump_sum',
+      marketTimingStrategy: 'buy_and_hold',
+      simulationGranularity: 'monthly',
+    });
+    expect(comfortable.minTotalReal).toBeGreaterThanOrEqual(
+      comfortable.startingTotalCad * 0.45,
+    );
+    expect(comfortable.tightMonths).toBe(0);
+  });
+
+  it('supports configurable dcaStepMonths for DCA and DCA + Dip Acceleration', () => {
+    const idx1995 = findIndexByYm(series, '1995-01');
+    const dcaQuarterly = simulateCohort(
+      series,
+      idx1995,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        currentEquityPct: 0,
+        day1EquityPct: 0,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'dca',
+        dcaMonths: 24,
+        dcaStepMonths: 6,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    const dcaBuys = (dcaQuarterly.transactions ?? []).filter(
+      (t) => t.reason === 'DCA Tranche',
+    );
+    expect(dcaBuys).toHaveLength(4);
+    expect(dcaBuys.map((t) => t.ym)).toEqual([
+      '1995-07',
+      '1996-01',
+      '1996-07',
+      '1997-01',
+    ]);
+
+    const idx2000 = findIndexByYm(series, '2000-01');
+    const dipAccelStepped = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 3,
+        currentEquityPct: 0,
+        day1EquityPct: 0,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'drawdown_tranches',
+        dcaMonths: 24,
+        dcaStepMonths: 12,
+        marketTimingStrategy: 'buy_and_hold',
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    const scheduledBuys = (dipAccelStepped.transactions ?? []).filter(
+      (t) => t.reason === 'DCA Tranche',
+    );
+    const accelBuys = (dipAccelStepped.transactions ?? []).filter((t) =>
+      t.reason.startsWith('Dip Accel'),
+    );
+    expect(scheduledBuys.length).toBeGreaterThanOrEqual(1);
+    for (const tx of scheduledBuys) {
+      expect(['2001-01', '2002-01']).toContain(tx.ym);
+    }
+    expect(accelBuys.length).toBeGreaterThan(0);
+  });
+
+  it('supports drawdownExitSpreadStepMonths for buy-back spread tranches in monthly and daily modes', () => {
+    const idx2000 = findIndexByYm(series, '2000-01');
+    const monthlyRes = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 5,
+        currentEquityPct: 0.8,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'drawdown_exit',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        drawdownExitSpreadMonths: 12,
+        drawdownExitSpreadStepMonths: 3,
+        simulationGranularity: 'monthly',
+      },
+      undefined,
+      { recordTransactions: true },
+    );
+    const monthlyReentry = (monthlyRes.transactions ?? [])
+      .filter((t) => t.reason === 'Re-Entry Tranche')
+      .slice(0, 4);
+    expect(monthlyReentry).toHaveLength(4);
+    expect(monthlyReentry[0].detail).toContain('1/4 spread, every 3m');
+    expect(monthlyReentry[3].detail).toContain('4/4 (every 3m)');
+
+    const dailySeries = buildDailySeries(raw);
+    const dailyRes = simulateCohort(
+      series,
+      idx2000,
+      {
+        ...TEST_PARAMS,
+        horizonYears: 5,
+        currentEquityPct: 0.8,
+        equityTargetPct: 0.8,
+        deploymentStrategy: 'lump_sum',
+        marketTimingStrategy: 'drawdown_exit',
+        drawdownExitDropPct: 0.1,
+        drawdownExitReentryMonths: 6,
+        drawdownExitSpreadMonths: 12,
+        drawdownExitSpreadStepMonths: 3,
+        simulationGranularity: 'daily',
+      },
+      dailySeries,
+      { recordTransactions: true },
+    );
+    const dailyReentry = (dailyRes.transactions ?? [])
+      .filter((t) => t.reason === 'Re-Entry Tranche')
+      .slice(0, 4);
+    expect(dailyReentry).toHaveLength(4);
+    expect(dailyReentry[0].detail).toContain('1/4 spread, every 3m');
+    expect(dailyReentry[3].detail).toContain('4/4 (every 3m)');
+  });
+
+  it('includes dcaStepMonths and drawdownExitSpreadStepMonths in buildDeploymentGridEntries', () => {
+    const entries = buildDeploymentGridEntries(TEST_PARAMS, 2000, 'sp500');
+    const hasDcaStep = entries.some(
+      (e) =>
+        (e.deploymentStrategy === 'dca' ||
+          e.deploymentStrategy === 'drawdown_tranches') &&
+        e.patch.dcaStepMonths === 6,
+    );
+    const hasSpreadStep = entries.some(
+      (e) =>
+        e.marketTimingStrategy === 'drawdown_exit' &&
+        e.patch.drawdownExitSpreadMonths === 12 &&
+        e.patch.drawdownExitSpreadStepMonths === 3,
+    );
+    expect(hasDcaStep).toBe(true);
+    expect(hasSpreadStep).toBe(true);
+  });
 });

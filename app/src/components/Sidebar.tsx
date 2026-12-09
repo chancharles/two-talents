@@ -21,6 +21,7 @@ import {
 } from '../engine/canadianTax';
 import { parseModelJson, serializeModelJson } from '../engine/modelJson';
 import {
+  getDrawdownExitTotalTranches,
   getStartingInvestableCad,
   isCashStartStrategy,
 } from '../engine/simulator';
@@ -77,7 +78,7 @@ const ACCOUNT_META: Record<
   },
 };
 
-function formatGlidepathStep(months: number): string {
+function formatStepFrequency(months: number): string {
   if (months === 1) return 'Every 1 mo (Monthly)';
   if (months === 3) return 'Every 3 mos (Quarterly)';
   if (months === 6) return 'Every 6 mos (Semi-Annual)';
@@ -830,19 +831,30 @@ export function Sidebar({
         {!isDipBuyAthSell &&
           (params.deploymentStrategy === 'dca' ||
             params.deploymentStrategy === 'drawdown_tranches') && (
-          <SliderField
-            label={
-              params.deploymentStrategy === 'dca'
-                ? 'DCA Window'
-                : 'Dip-Accel Window (Max Months)'
-            }
-            display={`${params.dcaMonths} mos`}
-            min={6}
-            max={48}
-            step={6}
-            value={params.dcaMonths}
-            onChange={(v) => update('dcaMonths', v)}
-          />
+          <div className="space-y-2.5">
+            <SliderField
+              label={
+                params.deploymentStrategy === 'dca'
+                  ? 'DCA Window'
+                  : 'Dip-Accel Window (Max Months)'
+              }
+              display={`${params.dcaMonths} mos`}
+              min={6}
+              max={48}
+              step={6}
+              value={params.dcaMonths}
+              onChange={(v) => update('dcaMonths', v)}
+            />
+            <SliderField
+              label="Step Frequency"
+              display={formatStepFrequency(params.dcaStepMonths)}
+              min={1}
+              max={12}
+              step={1}
+              value={params.dcaStepMonths}
+              onChange={(v) => update('dcaStepMonths', v)}
+            />
+          </div>
         )}
 
         {!isDipBuyAthSell && params.deploymentStrategy === 'glidepath' && (() => {
@@ -867,7 +879,7 @@ export function Sidebar({
               />
               <SliderField
                 label="Step Frequency"
-                display={formatGlidepathStep(params.glidepathStepMonths)}
+                display={formatStepFrequency(params.glidepathStepMonths)}
                 min={1}
                 max={12}
                 step={1}
@@ -940,6 +952,26 @@ export function Sidebar({
               value={params.drawdownExitSpreadMonths}
               onChange={(v) => update('drawdownExitSpreadMonths', v)}
             />
+            {params.drawdownExitSpreadMonths > 1 && (
+              <div className="space-y-1">
+                <SliderField
+                  label="Buy-Back Step Frequency"
+                  display={formatStepFrequency(params.drawdownExitSpreadStepMonths)}
+                  min={1}
+                  max={12}
+                  step={1}
+                  value={params.drawdownExitSpreadStepMonths}
+                  onChange={(v) => update('drawdownExitSpreadStepMonths', v)}
+                />
+                <p className="text-[10px] text-slate-400 leading-snug">
+                  Deploys in {getDrawdownExitTotalTranches(params)}{' '}
+                  {getDrawdownExitTotalTranches(params) === 1 ? 'tranche' : 'tranches'} over{' '}
+                  {params.drawdownExitSpreadMonths} mos (every{' '}
+                  {params.drawdownExitSpreadStepMonths}{' '}
+                  {params.drawdownExitSpreadStepMonths === 1 ? 'mo' : 'mos'}).
+                </p>
+              </div>
+            )}
           </div>
         )}
 

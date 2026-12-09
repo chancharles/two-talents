@@ -41,6 +41,13 @@ const CRASH_YEAR_LABELS: Record<number, { short: string; full: string }> = {
   2022: { short: 'Rates', full: '2022 Rate-Hike Bear Market' },
 };
 
+function formatTightYears(tightMonths: number): string {
+  const yrs = tightMonths / 12;
+  if (yrs < 0.1) return '<0.1y';
+  if (Math.abs(yrs - Math.round(yrs)) < 0.05) return `${Math.round(yrs)}y`;
+  return `${yrs.toFixed(1)}y`;
+}
+
 export function GauntletView({
   summary,
   realMode,
@@ -50,6 +57,8 @@ export function GauntletView({
 }: GauntletViewProps) {
   const endingValue = (c: CohortResult) =>
     realMode ? c.endingTotalReal : c.endingTotalNominal;
+  const minValue = (c: CohortResult) =>
+    realMode ? c.minTotalReal : c.minTotalNominal;
 
   const medianEnding = realMode
     ? summary.medianEndingReal
@@ -266,7 +275,13 @@ export function GauntletView({
                     : crash
                       ? 'ring-1 ring-violet-400/80'
                       : '';
+            const isTight =
+              c.survived && c.minTotalReal < c.startingTotalCad * 0.45;
+            const tightLabel =
+              c.tightMonths > 0 ? formatTightYears(c.tightMonths) : null;
             const tooltipTags = [
+              c.survived ? `Min: ${formatCad(minValue(c), true)}` : null,
+              tightLabel ? `Tight: ${tightLabel}` : null,
               isBest ? 'Highest Return' : null,
               isWorst ? 'Lowest Return' : null,
               crash ? crash.full : null,
@@ -280,13 +295,23 @@ export function GauntletView({
                 key={c.startYm}
                 type="button"
                 onClick={() => onSelectCohort(c.startYm)}
-                className={`rounded-lg border px-2 py-2 text-center transition cursor-pointer ${getTileColor(c)} ${highlightRing}`}
+                className={`rounded-lg border px-1.5 py-2 text-center transition cursor-pointer ${getTileColor(c)} ${highlightRing}`}
                 title={`${c.startYm}: ${outcomeText}${tooltipTags.length > 0 ? ` · ${tooltipTags.join(' · ')}` : ''}`}
               >
                 <div className="text-xs font-bold">{c.startYear}</div>
                 <div className="text-[10px] opacity-85 truncate">
                   {c.survived ? formatCad(endingValue(c), true) : `Yr ${c.depletionYear}`}
                 </div>
+                {c.survived && (
+                  <div className="text-[9px] opacity-75 truncate leading-tight">
+                    Min {formatCad(minValue(c), true)}
+                  </div>
+                )}
+                {isTight && tightLabel && (
+                  <div className="text-[9px] font-medium text-amber-300 leading-tight truncate">
+                    Tight {tightLabel}
+                  </div>
+                )}
                 {isBest && (
                   <div className="text-[9px] font-bold text-yellow-300 leading-tight mt-0.5">
                     ★ Best

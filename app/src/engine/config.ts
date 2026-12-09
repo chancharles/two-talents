@@ -133,6 +133,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
       DEPLOYMENT_STRATEGIES,
     ),
     dcaMonths: readFiniteNumber(obj, 'dcaMonths'),
+    dcaStepMonths: readFiniteNumber(obj, 'dcaStepMonths'),
     day1EquityPct: readFiniteNumber(obj, 'day1EquityPct'),
     glidepathYears: readFiniteNumber(obj, 'glidepathYears'),
     glidepathStepMonths: readFiniteNumber(obj, 'glidepathStepMonths'),
@@ -166,6 +167,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
     drawdownExitDropPct: readFiniteNumber(obj, 'drawdownExitDropPct'),
     drawdownExitReentryMonths: readFiniteNumber(obj, 'drawdownExitReentryMonths'),
     drawdownExitSpreadMonths: readFiniteNumber(obj, 'drawdownExitSpreadMonths'),
+    drawdownExitSpreadStepMonths: readFiniteNumber(obj, 'drawdownExitSpreadStepMonths'),
     simulationGranularity: readEnumValue<SimulationGranularity>(
       obj,
       'simulationGranularity',

@@ -25,6 +25,7 @@
   "rebalanceMode": "annual",
   "deploymentStrategy": "lump_sum",
   "dcaMonths": 24,
+  "dcaStepMonths": 1,
   "day1EquityPct": 0.4,
   "glidepathYears": 10,
   "glidepathStepMonths": 12,
@@ -38,6 +39,7 @@
   "drawdownExitDropPct": 0.1,
   "drawdownExitReentryMonths": 12,
   "drawdownExitSpreadMonths": 1,
+  "drawdownExitSpreadStepMonths": 1,
   "simulationGranularity": "daily",
   "withdrawalOrder": ["non_reg", "rrsp", "tfsa"],
   "taxBrackets": {

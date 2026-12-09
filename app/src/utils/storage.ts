@@ -1,4 +1,4 @@
-import { parseSimulationParams } from '../engine/config';
+import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from '../engine/config';
 import type {
   GridIndexScope,
   SimulationParams,
@@ -89,7 +89,17 @@ export function loadSavedGridSearch(): SavedGridSearch | null {
     ) {
       return null;
     }
-    const runParams = parseSimulationParams(obj.runParams);
+    if (
+      typeof obj.runParams !== 'object' ||
+      obj.runParams === null ||
+      Array.isArray(obj.runParams)
+    ) {
+      return null;
+    }
+    const runParams = parseSimulationParams({
+      ...INITIAL_SIMULATION_PARAMS,
+      ...(obj.runParams as Record<string, unknown>),
+    });
     const indexScope: GridIndexScope =
       obj.indexScope === 'sp500' ||
       obj.indexScope === 'nasdaq' ||

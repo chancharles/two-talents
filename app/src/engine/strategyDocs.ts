@@ -103,13 +103,13 @@ export const DEPLOYMENT_STRATEGY_DOCS: Record<DeploymentStrategy, SimpleDoc> = {
     title: 'Time-Based DCA to Target Allocation',
     tagline: 'Adjust to Day 1 Equity Allocation, then phase evenly to Target Equity % over N months.',
     summary:
-      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation, then phases the remaining gap to your Target Equity Allocation in equal monthly tranches over your chosen DCA window (e.g., 24 months), holding non-equity funds in Cash.',
+      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation, then phases the remaining gap to your Target Equity Allocation in equal tranches at your chosen step frequency (monthly to annually) over your DCA window (e.g., 24 months), holding non-equity funds in Cash.',
   },
   drawdown_tranches: {
     title: 'DCA + Dip Acceleration to Target Allocation',
     tagline: 'Adjust to Day 1 Equity Allocation (default 40%); DCA to Target + accelerate on dips.',
     summary:
-      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation (default 40%) and phases the remaining gap to Target Equity % smoothly each month over your chosen window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
+      'Buys or sells on Day 1 to reach your Day 1 Equity Allocation (default 40%) and phases the remaining gap to Target Equity % at your chosen step frequency (monthly to annually) over your window (6–48 mos), while accelerating extra tranches immediately on -10%, -20%, and -30% drawdowns.',
   },
   glidepath: {
     title: 'Rising Equity Glidepath (Day 1 → Target)',
@@ -130,7 +130,7 @@ export const MARKET_TIMING_STRATEGY_DOCS: Record<MarketTimingStrategy, SimpleDoc
     title: 'Sell -N% ATH → Timed Re-Entry',
     tagline: 'Sell all equities on a configurable ATH drop; buy back up to Target Allocation after N months.',
     summary:
-      'Monitors drawdown from the selected index peak. Whenever it drops by your chosen trigger (default -10%), sells 100% of equities into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back up to your Target Equity Allocation in equal monthly tranches over your buy-back spread (1–24 months; default 1 mo lump sum). The sell trigger is paused during both the wait window and all buy-back spread tranches, so a downturn mid-buy-back will not interrupt or re-sell before the spread finishes. Once the final tranche completes, All-Time High mode re-arms after the index recovers above the -N% threshold, whereas Peak Since Entry resets the reference peak to that final re-entry close and re-arms immediately.',
+      'Monitors drawdown from the selected index peak. Whenever it drops by your chosen trigger (default -10%), sells 100% of equities into cash (earning cash yield) for your chosen wait window (1–36 months), then buys back up to your Target Equity Allocation in equal tranches over your buy-back spread (1–24 months; default 1 mo lump sum) at your chosen step frequency (monthly to annually). The sell trigger is paused during both the wait window and all buy-back spread tranches, so a downturn mid-buy-back will not interrupt or re-sell before the spread finishes. Once the final tranche completes, All-Time High mode re-arms after the index recovers above the -N% threshold, whereas Peak Since Entry resets the reference peak to that final re-entry close and re-arms immediately.',
   },
   dip_buy_ath_sell: {
     title: 'Dip Buy (-15/-30/-40%) → ATH Sell (+15/+30/+40%)',
