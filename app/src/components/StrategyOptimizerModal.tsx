@@ -22,8 +22,11 @@ import {
   DEFAULT_OPTIMIZER_PRIORITY,
   buildDeploymentGridEntries,
   evaluateGridEntry,
+  evaluateGridEntryAllYears,
+  evaluateStrategiesAcrossAllYears,
   evaluateStrategiesForYear,
   getAvailableStartYears,
+  getCompleteStartIndices,
   getStartingInvestableCad,
   sortDepletedResults,
   sortSurvivingResults,
@@ -34,6 +37,7 @@ import type {
   GridIndexScope,
   MonthlyPoint,
   NasdaqLookup,
+  OptimizerEvaluationScope,
   OptimizerPriorityMetric,
   SimulationParams,
   YearStrategyResult,
@@ -109,6 +113,10 @@ export function StrategyOptimizerModal({
       initialSaved?.indexScope ??
       resolveDefaultIndexScope(params.nasdaqEquityPct),
   );
+  const [evaluationScope, setEvaluationScope] =
+    useState<OptimizerEvaluationScope>(
+      () => initialSaved?.evaluationScope ?? 'single_year',
+    );
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     if (initialSaved && availableYears.includes(initialSaved.year)) {
       return initialSaved.year;
@@ -120,6 +128,7 @@ export function StrategyOptimizerModal({
     status: 'idle' | 'running' | 'stopped' | 'done';
     year: number;
     indexScope: GridIndexScope;
+    evaluationScope: OptimizerEvaluationScope;
     rankingPriority: OptimizerPriorityMetric[];
     evaluated: number;
     total: number;
@@ -137,6 +146,7 @@ export function StrategyOptimizerModal({
           status: initialSaved.status,
           year: initialSaved.year,
           indexScope: initialSaved.indexScope ?? 'both',
+          evaluationScope: initialSaved.evaluationScope ?? 'single_year',
           rankingPriority:
             initialSaved.rankingPriority ?? [...DEFAULT_OPTIMIZER_PRIORITY],
           evaluated: initialSaved.evaluated,
@@ -152,6 +162,7 @@ export function StrategyOptimizerModal({
           status: 'idle',
           year: selectedYear,
           indexScope: resolveDefaultIndexScope(params.nasdaqEquityPct),
+          evaluationScope: 'single_year',
           rankingPriority: [...DEFAULT_OPTIMIZER_PRIORITY],
           evaluated: 0,
           total: 0,
@@ -193,8 +204,31 @@ export function StrategyOptimizerModal({
     return params;
   }, [params, indexScope]);
 
+  const effectiveGridYear =
+    evaluationScope === 'all_years'
+      ? indexScope === 'sp500'
+        ? 1928
+        : 1971
+      : selectedYear;
+
+  const allYearsIndices = useMemo(() => {
+    if (!open || evaluationScope !== 'all_years') return [];
+    const minYear = indexScope === 'sp500' ? 1928 : 1971;
+    return getCompleteStartIndices(series, params.horizonYears, minYear);
+  }, [open, evaluationScope, indexScope, series, params.horizonYears]);
+
   const baselineSummary = useMemo(() => {
     if (!open) return null;
+    if (evaluationScope === 'all_years') {
+      return evaluateStrategiesAcrossAllYears(
+        series,
+        scopedParams,
+        indexScope,
+        dailySeries,
+        nasdaqLookup,
+        rankingPriority,
+      );
+    }
     return evaluateStrategiesForYear(
       series,
       selectedYear,
@@ -203,12 +237,22 @@ export function StrategyOptimizerModal({
       nasdaqLookup,
       rankingPriority,
     );
-  }, [open, series, selectedYear, scopedParams, dailySeries, nasdaqLookup, rankingPriority]);
+  }, [
+    open,
+    evaluationScope,
+    series,
+    selectedYear,
+    scopedParams,
+    indexScope,
+    dailySeries,
+    nasdaqLookup,
+    rankingPriority,
+  ]);
 
   const gridEntries = useMemo(() => {
     if (!open) return [];
-    return buildDeploymentGridEntries(params, selectedYear, indexScope);
-  }, [open, params, selectedYear, indexScope]);
+    return buildDeploymentGridEntries(params, effectiveGridYear, indexScope);
+  }, [open, params, effectiveGridYear, indexScope]);
 
   const abortRef = useRef(false);
   const timerRef = useRef<number | null>(null);
@@ -230,6 +274,7 @@ export function StrategyOptimizerModal({
         saveGridSearch({
           year: next.year,
           indexScope: next.indexScope,
+          evaluationScope: next.evaluationScope,
           rankingPriority: next.rankingPriority,
           status: 'stopped',
           evaluated: next.evaluated,
@@ -255,8 +300,9 @@ export function StrategyOptimizerModal({
     clearSavedGridSearch();
     setGridState({
       status: 'idle',
-      year: selectedYear,
+      year: effectiveGridYear,
       indexScope,
+      evaluationScope,
       rankingPriority,
       evaluated: 0,
       total: 0,
@@ -267,7 +313,7 @@ export function StrategyOptimizerModal({
       runParams: null,
       savedAt: '',
     });
-  }, [selectedYear, indexScope, rankingPriority]);
+  }, [effectiveGridYear, indexScope, evaluationScope, rankingPriority]);
 
   const reorderPriority = useCallback(
     (fromIdx: number, toIdx: number) => {
@@ -306,15 +352,26 @@ export function StrategyOptimizerModal({
     resetToBaseline,
   ]);
 
-  // If the user closes the modal or switches year/scope while running, pause & save progress
+  // If the user closes the modal or switches year/scope/evaluationScope while running, pause & save progress
   useEffect(() => {
-    if (
-      (!open || selectedYear !== gridState.year || indexScope !== gridState.indexScope) &&
-      gridState.status === 'running'
-    ) {
+    const scopeMismatch =
+      evaluationScope !== gridState.evaluationScope ||
+      indexScope !== gridState.indexScope ||
+      (evaluationScope === 'single_year' && selectedYear !== gridState.year);
+    if ((!open || scopeMismatch) && gridState.status === 'running') {
       stopGridSearch();
     }
-  }, [open, selectedYear, indexScope, gridState.year, gridState.indexScope, gridState.status, stopGridSearch]);
+  }, [
+    open,
+    selectedYear,
+    indexScope,
+    evaluationScope,
+    gridState.year,
+    gridState.indexScope,
+    gridState.evaluationScope,
+    gridState.status,
+    stopGridSearch,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -329,6 +386,7 @@ export function StrategyOptimizerModal({
     entries,
     runYear,
     runScope,
+    runEvalScope,
     runPriority,
     runParamsSnapshot,
     startIdx,
@@ -340,6 +398,7 @@ export function StrategyOptimizerModal({
     entries: GridSearchEntry[];
     runYear: number;
     runScope: GridIndexScope;
+    runEvalScope: OptimizerEvaluationScope;
     runPriority: OptimizerPriorityMetric[];
     runParamsSnapshot: SimulationParams;
     startIdx: number;
@@ -349,6 +408,13 @@ export function StrategyOptimizerModal({
     initialElapsedMs: number;
   }) => {
     if (entries.length === 0 || startIdx >= entries.length) return;
+    const minYear = runScope === 'sp500' ? 1928 : 1971;
+    const startIndicesForAll =
+      runEvalScope === 'all_years'
+        ? getCompleteStartIndices(series, runParamsSnapshot.horizonYears, minYear)
+        : [];
+    if (runEvalScope === 'all_years' && startIndicesForAll.length === 0) return;
+
     abortRef.current = false;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
@@ -368,6 +434,7 @@ export function StrategyOptimizerModal({
       status: 'running',
       year: runYear,
       indexScope: runScope,
+      evaluationScope: runEvalScope,
       rankingPriority: runPriority,
       evaluated: idx,
       total,
@@ -385,14 +452,24 @@ export function StrategyOptimizerModal({
       let foundNewBest = false;
 
       while (idx < total && performance.now() - chunkStart < 25) {
-        const res = evaluateGridEntry(
-          series,
-          runYear,
-          runParamsSnapshot,
-          entries[idx],
-          dailySeries,
-          nasdaqLookup,
-        );
+        const res =
+          runEvalScope === 'all_years'
+            ? evaluateGridEntryAllYears(
+                series,
+                runParamsSnapshot,
+                entries[idx],
+                startIndicesForAll,
+                dailySeries,
+                nasdaqLookup,
+              )
+            : evaluateGridEntry(
+                series,
+                runYear,
+                runParamsSnapshot,
+                entries[idx],
+                dailySeries,
+                nasdaqLookup,
+              );
         idx += 1;
 
         if (res.survived) {
@@ -435,6 +512,7 @@ export function StrategyOptimizerModal({
           status: finished ? 'done' : 'running',
           year: runYear,
           indexScope: runScope,
+          evaluationScope: runEvalScope,
           rankingPriority: runPriority,
           evaluated: idx,
           total,
@@ -451,6 +529,7 @@ export function StrategyOptimizerModal({
           saveGridSearch({
             year: runYear,
             indexScope: runScope,
+            evaluationScope: runEvalScope,
             rankingPriority: runPriority,
             status: finished ? 'done' : 'stopped',
             evaluated: idx,
@@ -482,13 +561,14 @@ export function StrategyOptimizerModal({
     };
     const entries = buildDeploymentGridEntries(
       runParamsSnapshot,
-      selectedYear,
+      effectiveGridYear,
       indexScope,
     );
     runGridSearchLoop({
       entries,
-      runYear: selectedYear,
+      runYear: effectiveGridYear,
       runScope: indexScope,
+      runEvalScope: evaluationScope,
       runPriority: [...rankingPriority],
       runParamsSnapshot,
       startIdx: 0,
@@ -515,6 +595,7 @@ export function StrategyOptimizerModal({
       entries,
       runYear: gridState.year,
       runScope: gridState.indexScope,
+      runEvalScope: gridState.evaluationScope,
       runPriority: [...gridState.rankingPriority],
       runParamsSnapshot,
       startIdx: gridState.evaluated,
@@ -529,7 +610,8 @@ export function StrategyOptimizerModal({
 
   const isGridActive =
     gridState.status !== 'idle' &&
-    gridState.year === selectedYear &&
+    gridState.evaluationScope === evaluationScope &&
+    (evaluationScope === 'all_years' || gridState.year === selectedYear) &&
     gridState.indexScope === indexScope &&
     gridState.rankingPriority.join(',') === rankingPriority.join(',');
   const canResume =
@@ -615,72 +697,113 @@ export function StrategyOptimizerModal({
 
         {/* Year Selector */}
         <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-amber-400" />
-              <span className="text-xs font-semibold text-slate-200">
-                Retirement Start Year
-              </span>
-              <div className="inline-flex items-center gap-1 ml-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+            <span className="text-xs font-semibold text-slate-200">
+              Evaluation Horizon
+            </span>
+            <div className="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-xs shrink-0">
+              {(
+                [
+                  { value: 'single_year', label: 'Single Start Year' },
+                  { value: 'all_years', label: 'All Years' },
+                ] as Array<{ value: OptimizerEvaluationScope; label: string }>
+              ).map((opt) => (
                 <button
+                  key={opt.value}
                   type="button"
-                  disabled={!canGoPrev}
-                  onClick={() => canGoPrev && setSelectedYear(availableYears[yearIndex - 1])}
-                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
-                  aria-label="Previous year"
+                  onClick={() => setEvaluationScope(opt.value)}
+                  className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                    evaluationScope === opt.value
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  {opt.label}
                 </button>
-                <select
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  aria-label="Select start year"
-                  className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-emerald-500"
-                >
-                  {availableYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!canGoNext}
-                  onClick={() => canGoNext && setSelectedYear(availableYears[yearIndex + 1])}
-                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
-                  aria-label="Next year"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+              ))}
+            </div>
+          </div>
+
+          {evaluationScope === 'single_year' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-amber-400" />
+                  <span className="text-xs font-semibold text-slate-200">
+                    Retirement Start Year
+                  </span>
+                  <div className="inline-flex items-center gap-1 ml-1">
+                    <button
+                      type="button"
+                      disabled={!canGoPrev}
+                      onClick={() => canGoPrev && setSelectedYear(availableYears[yearIndex - 1])}
+                      className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
+                      aria-label="Previous year"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      aria-label="Select start year"
+                      className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-emerald-500"
+                    >
+                      {availableYears.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!canGoNext}
+                      onClick={() => canGoNext && setSelectedYear(availableYears[yearIndex + 1])}
+                      className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
+                      aria-label="Next year"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
+                  <span className="font-medium text-slate-100">{summary.eraLabel}</span>
+                  <span className="text-slate-500 mx-1.5">·</span>
+                  <span className="text-slate-400">
+                    {summary.startYm} → {summary.endYm} ({summary.yearsSimulated} yrs)
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
-              <span className="font-medium text-slate-100">{summary.eraLabel}</span>
-              <span className="text-slate-500 mx-1.5">·</span>
-              <span className="text-slate-400">
-                {summary.startYm} → {summary.endYm} ({summary.yearsSimulated} yrs)
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400 mr-1">Crisis Years:</span>
+                {quickPickYears.map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setSelectedYear(yr)}
+                    className={`px-2.5 py-1 rounded-md text-xs border transition cursor-pointer ${
+                      selectedYear === yr
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-200 font-semibold'
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-200">
+                <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="font-medium">{summary.eraLabel}</span>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Requires 100% survival across all cohorts; Ending Wealth &amp; Tight Years are averaged.
               </span>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-slate-400 mr-1">Crisis Years:</span>
-            {quickPickYears.map((yr) => (
-              <button
-                key={yr}
-                type="button"
-                onClick={() => setSelectedYear(yr)}
-                className={`px-2.5 py-1 rounded-md text-xs border transition cursor-pointer ${
-                  selectedYear === yr
-                    ? 'bg-amber-500/20 border-amber-500 text-amber-200 font-semibold'
-                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                {yr}
-              </button>
-            ))}
-          </div>
+          )}
 
           {summary.isPartial && (
             <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
@@ -816,9 +939,11 @@ export function StrategyOptimizerModal({
                 </span>
                 <span className="text-slate-400 ml-1.5">
                   ({gridEntries.length.toLocaleString()} combinations — starts with your current sliders first
-                  {params.simulationGranularity === 'daily'
-                    ? '; daily mode may take ~15–30s'
-                    : ''}
+                  {evaluationScope === 'all_years'
+                    ? `; runs ${allYearsIndices.length} cohorts per combo (Stop & Resume anytime)`
+                    : params.simulationGranularity === 'daily'
+                      ? '; daily mode may take ~15–30s'
+                      : ''}
                   )
                 </span>
               </div>
@@ -857,8 +982,12 @@ export function StrategyOptimizerModal({
                     )}
                     <button
                       type="button"
+                      disabled={
+                        evaluationScope === 'all_years' &&
+                        allYearsIndices.length === 0
+                      }
                       onClick={startGridSearch}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       {isGridActive ? 'Re-Run Grid Search' : 'Run Grid Search'}
@@ -938,6 +1067,10 @@ export function StrategyOptimizerModal({
                           {formatCad(rpTotal, true)} wealth · {formatCad(rp.annualSpendingCad, true)}/yr · {rp.horizonYears}y ·{' '}
                           {rp.simulationGranularity} · {rp.withdrawalStrategy} ·{' '}
                           {Math.round(rp.currentEquityPct * 100)}% current eq ·{' '}
+                          {gridState.evaluationScope === 'all_years'
+                            ? `All Years (${gridState.indexScope === 'sp500' ? '1928+' : '1971+'})`
+                            : `Start ${gridState.year}`}{' '}
+                          ·{' '}
                           {gridState.indexScope === 'sp500'
                             ? 'S&P only'
                             : gridState.indexScope === 'nasdaq'
@@ -968,7 +1101,9 @@ export function StrategyOptimizerModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
                     <ShieldCheck className="w-4 h-4" />
-                    #1 Best Strategy for {summary.year}
+                    {evaluationScope === 'all_years'
+                      ? '#1 Best Strategy Across All Years'
+                      : `#1 Best Strategy for ${summary.year}`}
                   </span>
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 font-medium">
                     {summary.survivedCount} / {summary.totalCount} Survived
@@ -987,23 +1122,25 @@ export function StrategyOptimizerModal({
                 >
                   Apply Strategy
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onApplyAndReplay(applyPatch(summary.bestStrategy!), summary.startYm)
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  Apply &amp; Replay {summary.year}
-                </button>
+                {evaluationScope === 'single_year' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyAndReplay(applyPatch(summary.bestStrategy!), summary.startYm)
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Apply &amp; Replay {summary.year}
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
                 <div className="text-[10px] text-slate-400">
-                  Ending Wealth ({realMode ? 'Real' : 'Nom'})
+                  {evaluationScope === 'all_years' ? 'Avg Ending Wealth' : 'Ending Wealth'} ({realMode ? 'Real' : 'Nom'})
                 </div>
                 <div className="font-bold text-emerald-400 text-sm mt-0.5">
                   {formatEndingWealth(summary.bestStrategy)}
@@ -1011,26 +1148,32 @@ export function StrategyOptimizerModal({
               </div>
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
                 <div className="text-[10px] text-slate-400">
-                  Tight Yrs (&lt;{Math.round(params.tightThresholdPct * 100)}%)
+                  {evaluationScope === 'all_years' ? 'Avg Tight Yrs' : 'Tight Yrs'} (&lt;{Math.round(params.tightThresholdPct * 100)}%)
                 </div>
                 <div className="font-bold text-amber-300 text-sm mt-0.5">
                   {(summary.bestStrategy.tightMonths / 12).toFixed(1)} yrs
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
-                <div className="text-[10px] text-slate-400">Min Real Wealth</div>
+                <div className="text-[10px] text-slate-400">
+                  {evaluationScope === 'all_years' ? 'Avg Min Real Wealth' : 'Min Real Wealth'}
+                </div>
                 <div className="font-bold text-slate-100 text-sm mt-0.5">
                   {formatCad(summary.bestStrategy.minTotalReal, true)}
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
-                <div className="text-[10px] text-slate-400">Max Real Portfolio DD</div>
+                <div className="text-[10px] text-slate-400">
+                  {evaluationScope === 'all_years' ? 'Avg Max Portfolio DD' : 'Max Real Portfolio DD'}
+                </div>
                 <div className="font-bold text-amber-300 text-sm mt-0.5">
                   {formatPct(summary.bestStrategy.maxRealPortfolioDrawdown, 1)}
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
-                <div className="text-[10px] text-slate-400">Longest Underwater</div>
+                <div className="text-[10px] text-slate-400">
+                  {evaluationScope === 'all_years' ? 'Avg Longest Underwater' : 'Longest Underwater'}
+                </div>
                 <div className="font-bold text-slate-100 text-sm mt-0.5">
                   {(summary.bestStrategy.longestUnderwaterMonths / 12).toFixed(1)} yrs
                 </div>
@@ -1088,13 +1231,17 @@ export function StrategyOptimizerModal({
                     <th className="py-2.5 px-3 font-medium">Strategy</th>
                     <th className="py-2.5 px-3 font-medium">Status</th>
                     <th className="py-2.5 px-3 font-medium text-right">
-                      Ending Wealth ({realMode ? 'Real' : 'Nom'})
+                      {evaluationScope === 'all_years' ? 'Avg Ending Wealth' : 'Ending Wealth'} ({realMode ? 'Real' : 'Nom'})
                     </th>
                     <th className="py-2.5 px-3 font-medium text-right">
-                      Tight Yrs (&lt;{Math.round(params.tightThresholdPct * 100)}%)
+                      {evaluationScope === 'all_years' ? 'Avg Tight Yrs' : 'Tight Yrs'} (&lt;{Math.round(params.tightThresholdPct * 100)}%)
                     </th>
-                    <th className="py-2.5 px-3 font-medium text-right">Min Real Wealth</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Max Portfolio DD</th>
+                    <th className="py-2.5 px-3 font-medium text-right">
+                      {evaluationScope === 'all_years' ? 'Avg Min Real Wealth' : 'Min Real Wealth'}
+                    </th>
+                    <th className="py-2.5 px-3 font-medium text-right">
+                      {evaluationScope === 'all_years' ? 'Avg Max Portfolio DD' : 'Max Portfolio DD'}
+                    </th>
                     <th className="py-2.5 px-3 font-medium text-right">Action</th>
                   </tr>
                 </thead>
@@ -1116,7 +1263,9 @@ export function StrategyOptimizerModal({
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="text-[11px] font-semibold text-emerald-400">
-                          Survived
+                          {row.cohortCount !== undefined
+                            ? `${row.survivalCount}/${row.cohortCount} (100%)`
+                            : 'Survived'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-100">
@@ -1152,18 +1301,24 @@ export function StrategyOptimizerModal({
         {summary.depleted.length > 0 && (
           <div className="space-y-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-300/90">
-              Failed Strategies ({summary.depleted.length}) — Depleted Before Horizon
+              {evaluationScope === 'all_years'
+                ? `Failed Strategies (${summary.depleted.length}) — <100% Survival Across All Years`
+                : `Failed Strategies (${summary.depleted.length}) — Depleted Before Horizon`}
             </h3>
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-950/80 text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="py-2.5 px-3 font-medium">Strategy</th>
-                    <th className="py-2.5 px-3 font-medium">Status</th>
-                    <th className="py-2.5 px-3 font-medium text-right">
-                      Ending Wealth ({realMode ? 'Real' : 'Nom'})
+                    <th className="py-2.5 px-3 font-medium">
+                      {evaluationScope === 'all_years' ? 'Survival' : 'Status'}
                     </th>
-                    <th className="py-2.5 px-3 font-medium text-right">Max Portfolio DD</th>
+                    <th className="py-2.5 px-3 font-medium text-right">
+                      {evaluationScope === 'all_years' ? 'Avg Ending Wealth' : 'Ending Wealth'} ({realMode ? 'Real' : 'Nom'})
+                    </th>
+                    <th className="py-2.5 px-3 font-medium text-right">
+                      {evaluationScope === 'all_years' ? 'Avg Max Portfolio DD' : 'Max Portfolio DD'}
+                    </th>
                     <th className="py-2.5 px-3 font-medium text-right">Action</th>
                   </tr>
                 </thead>
@@ -1175,9 +1330,11 @@ export function StrategyOptimizerModal({
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="text-[11px] font-semibold text-rose-400">
-                          {row.depletionYear !== null
-                            ? `Depleted Yr ${row.depletionYear}`
-                            : 'Depleted'}
+                          {row.cohortCount !== undefined
+                            ? `${row.survivalCount}/${row.cohortCount} (${formatPct(row.survivalRate ?? 0, 1)})`
+                            : row.depletionYear !== null
+                              ? `Depleted Yr ${row.depletionYear}`
+                              : 'Depleted'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-slate-400">

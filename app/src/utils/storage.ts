@@ -1,6 +1,7 @@
 import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from '../engine/config';
 import type {
   GridIndexScope,
+  OptimizerEvaluationScope,
   OptimizerPriorityMetric,
   SimulationParams,
   YearStrategyResult,
@@ -12,6 +13,7 @@ export const GRID_SEARCH_STORAGE_KEY = 'two-talents.gridSearchResult.v1';
 export interface SavedGridSearch {
   year: number;
   indexScope?: GridIndexScope;
+  evaluationScope?: OptimizerEvaluationScope;
   rankingPriority?: OptimizerPriorityMetric[];
   status: 'stopped' | 'done';
   evaluated: number;
@@ -108,6 +110,8 @@ export function loadSavedGridSearch(): SavedGridSearch | null {
       obj.indexScope === 'both'
         ? obj.indexScope
         : 'both';
+    const evaluationScope: OptimizerEvaluationScope =
+      obj.evaluationScope === 'all_years' ? 'all_years' : 'single_year';
     const rawPriority = obj.rankingPriority;
     const isValidPriority =
       Array.isArray(rawPriority) &&
@@ -128,6 +132,7 @@ export function loadSavedGridSearch(): SavedGridSearch | null {
     return {
       year: obj.year,
       indexScope,
+      evaluationScope,
       rankingPriority,
       status: obj.status,
       evaluated: obj.evaluated,

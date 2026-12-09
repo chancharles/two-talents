@@ -98,6 +98,8 @@ export type FilingStatus = 'single' | 'couple';
 
 export type OptimizerPriorityMetric = 'wealth' | 'min_tight_years';
 
+export type OptimizerEvaluationScope = 'single_year' | 'all_years';
+
 export interface SimulationParams {
   // Accounts & FX
   nonRegCad: number;
@@ -314,6 +316,9 @@ export interface YearStrategyResult {
   tightMonths: number;
   maxRealPortfolioDrawdown: number;
   longestUnderwaterMonths: number;
+  survivalCount?: number;
+  cohortCount?: number;
+  survivalRate?: number;
   paramsPatch?: Partial<SimulationParams>;
 }
 
@@ -324,6 +329,8 @@ export interface YearStrategySummary {
   eraLabel: string;
   yearsSimulated: number;
   isPartial: boolean;
+  evaluationScope?: OptimizerEvaluationScope;
+  cohortCount?: number;
   totalCount: number;
   survivedCount: number;
   bestStrategy: YearStrategyResult | null;

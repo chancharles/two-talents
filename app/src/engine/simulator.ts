@@ -2834,6 +2834,160 @@ export const DEFAULT_OPTIMIZER_PRIORITY: OptimizerPriorityMetric[] = [
   'min_tight_years',
 ];
 
+export function getCompleteStartIndices(
+  series: MonthlyPoint[],
+  horizonYears: number,
+  minYear = 1928,
+): number[] {
+  const targetMonths = Math.max(12, Math.round(horizonYears * 12));
+  const indices: number[] = [];
+  const seen = new Set<number>();
+  for (let i = 0; i < series.length - 12; i += 1) {
+    const pt = series[i];
+    if (pt.year < minYear) continue;
+    if (seen.has(pt.year)) continue;
+    seen.add(pt.year);
+    if (series.length - 1 - i >= targetMonths) {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+function aggregateAllYearsCohorts(
+  meta: {
+    id: string;
+    label: string;
+    deploymentStrategy: DeploymentStrategy;
+    marketTimingStrategy: MarketTimingStrategy;
+  },
+  cohorts: CohortResult[],
+  paramsPatch?: Partial<SimulationParams>,
+): YearStrategyResult {
+  const cohortCount = cohorts.length;
+  const survivalCount = cohorts.filter((c) => c.survived).length;
+  const survived = cohortCount > 0 && survivalCount === cohortCount;
+  const survivalRate = cohortCount > 0 ? survivalCount / cohortCount : 0;
+
+  let sumEndingReal = 0;
+  let sumEndingNominal = 0;
+  let sumMinReal = 0;
+  let sumTightMonths = 0;
+  let sumMaxDd = 0;
+  let sumUnderwater = 0;
+  let minDepletionYear: number | null = null;
+
+  for (const c of cohorts) {
+    sumEndingReal += c.endingTotalReal;
+    sumEndingNominal += c.endingTotalNominal;
+    sumMinReal += c.minTotalReal;
+    sumTightMonths += c.tightMonths;
+    sumMaxDd += c.maxRealPortfolioDrawdown;
+    sumUnderwater += c.longestUnderwaterMonths;
+    if (
+      !c.survived &&
+      c.depletionYear !== null &&
+      (minDepletionYear === null || c.depletionYear < minDepletionYear)
+    ) {
+      minDepletionYear = c.depletionYear;
+    }
+  }
+
+  const denom = cohortCount > 0 ? cohortCount : 1;
+  return {
+    id: meta.id,
+    label: meta.label,
+    deploymentStrategy: meta.deploymentStrategy,
+    marketTimingStrategy: meta.marketTimingStrategy,
+    startYm: cohorts[0]?.startYm ?? '',
+    endYm: cohorts[cohorts.length - 1]?.endYm ?? '',
+    yearsSimulated: cohorts[0]?.yearsSimulated ?? 0,
+    isPartial: false,
+    survived,
+    depletionYear: survived ? null : minDepletionYear,
+    endingTotalReal: sumEndingReal / denom,
+    endingTotalNominal: sumEndingNominal / denom,
+    minTotalReal: sumMinReal / denom,
+    tightMonths: sumTightMonths / denom,
+    maxRealPortfolioDrawdown: sumMaxDd / denom,
+    longestUnderwaterMonths: sumUnderwater / denom,
+    survivalCount,
+    cohortCount,
+    survivalRate,
+    ...(paramsPatch ? { paramsPatch } : {}),
+  };
+}
+
+export function evaluateStrategiesAcrossAllYears(
+  series: MonthlyPoint[],
+  baseParams: SimulationParams,
+  indexScope: GridIndexScope = 'sp500',
+  dailySeries?: DailyPoint[],
+  nasdaqLookup?: NasdaqLookup,
+  rankingPriority: readonly OptimizerPriorityMetric[] = DEFAULT_OPTIMIZER_PRIORITY,
+): YearStrategySummary {
+  const minYear = indexScope === 'sp500' ? 1928 : 1971;
+  const startIndices = getCompleteStartIndices(
+    series,
+    baseParams.horizonYears,
+    minYear,
+  );
+  const configs = buildDeploymentCombinationConfigs(baseParams);
+
+  const results: YearStrategyResult[] =
+    startIndices.length === 0
+      ? []
+      : configs.map((cfg) => {
+          const cohorts = startIndices.map((idx) =>
+            simulateCohort(series, idx, cfg.params, dailySeries, {
+              nasdaqLookup,
+            }),
+          );
+          return aggregateAllYearsCohorts(
+            {
+              id: cfg.id,
+              label: cfg.label,
+              deploymentStrategy: cfg.deploymentStrategy,
+              marketTimingStrategy: cfg.marketTimingStrategy,
+            },
+            cohorts,
+            {
+              deploymentStrategy: cfg.deploymentStrategy,
+              marketTimingStrategy: cfg.marketTimingStrategy,
+            },
+          );
+        });
+
+  const surviving = results
+    .filter((r) => r.survived)
+    .sort((a, b) => sortSurvivingResults(a, b, rankingPriority));
+  const depleted = results.filter((r) => !r.survived).sort(sortDepletedResults);
+
+  const firstStart = startIndices.length > 0 ? series[startIndices[0]] : null;
+  const lastStart =
+    startIndices.length > 0 ? series[startIndices[startIndices.length - 1]] : null;
+  const eraLabel =
+    firstStart && lastStart
+      ? `All Complete Eras (${firstStart.year}–${lastStart.year}, ${startIndices.length} cohorts)`
+      : `No complete ${baseParams.horizonYears}-yr eras from ${minYear}`;
+
+  return {
+    year: firstStart?.year ?? minYear,
+    startYm: firstStart?.ym ?? `${minYear}-01`,
+    endYm: results[0]?.endYm ?? '',
+    eraLabel,
+    yearsSimulated: results[0]?.yearsSimulated ?? baseParams.horizonYears,
+    isPartial: false,
+    evaluationScope: 'all_years',
+    cohortCount: startIndices.length,
+    totalCount: results.length,
+    survivedCount: surviving.length,
+    bestStrategy: surviving[0] ?? null,
+    surviving,
+    depleted,
+  };
+}
+
 export function evaluateStrategiesForYear(
   series: MonthlyPoint[],
   year: number,
@@ -2920,6 +3074,13 @@ export function sortSurvivingResults(
 }
 
 export function sortDepletedResults(a: YearStrategyResult, b: YearStrategyResult): number {
+  if (a.survivalRate !== undefined || b.survivalRate !== undefined) {
+    const aRate = a.survivalRate ?? 0;
+    const bRate = b.survivalRate ?? 0;
+    if (bRate !== aRate) {
+      return bRate - aRate;
+    }
+  }
   const aYear = a.depletionYear ?? -1;
   const bYear = b.depletionYear ?? -1;
   if (bYear !== aYear) {
@@ -3438,5 +3599,29 @@ export function evaluateGridEntry(
     longestUnderwaterMonths: cohort.longestUnderwaterMonths,
     paramsPatch: entry.patch,
   };
+}
+
+export function evaluateGridEntryAllYears(
+  series: MonthlyPoint[],
+  baseParams: SimulationParams,
+  entry: GridSearchEntry,
+  startIndices: number[],
+  dailySeries?: DailyPoint[],
+  nasdaqLookup?: NasdaqLookup,
+): YearStrategyResult {
+  const mergedParams = { ...baseParams, ...entry.patch };
+  const cohorts = startIndices.map((idx) =>
+    simulateCohort(series, idx, mergedParams, dailySeries, { nasdaqLookup }),
+  );
+  return aggregateAllYearsCohorts(
+    {
+      id: entry.id,
+      label: entry.label,
+      deploymentStrategy: entry.deploymentStrategy,
+      marketTimingStrategy: entry.marketTimingStrategy,
+    },
+    cohorts,
+    entry.patch,
+  );
 }
 

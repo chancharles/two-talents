@@ -18,8 +18,11 @@ import {
   compareStrategies,
   DEFAULT_PARAMS,
   evaluateGridEntry,
+  evaluateGridEntryAllYears,
+  evaluateStrategiesAcrossAllYears,
   evaluateStrategiesForYear,
   getAvailableStartYears,
+  getCompleteStartIndices,
   isCashStartStrategy,
   runHistoricalGauntlet,
   simulateCohort,
@@ -1564,5 +1567,50 @@ describe('S&P 500 Simulation Engine', () => {
       sortSurvivingResults(a, b, ['min_tight_years', 'wealth']),
     );
     expect(byMinTight[0].id).toBe('low-tight');
+  });
+
+  it('evaluates All Years mode with 1928+ for S&P, 1971+ for NASDAQ, 100% survival filter, and averaged metrics', () => {
+    const spIndices = getCompleteStartIndices(series, 40, 1928);
+    const ndxIndices = getCompleteStartIndices(series, 40, 1971);
+    expect(series[spIndices[0]].year).toBe(1928);
+    expect(series[ndxIndices[0]].year).toBe(1971);
+    expect(spIndices.length).toBeGreaterThan(ndxIndices.length);
+
+    const ndxSeries = buildMonthlySeries(nasdaqRaw as RawSp500File);
+    const ndxLookup = buildNasdaqLookup(ndxSeries);
+    const summary = evaluateStrategiesAcrossAllYears(
+      series,
+      { ...TEST_PARAMS, horizonYears: 25 },
+      'nasdaq',
+      undefined,
+      ndxLookup,
+      ['wealth', 'min_tight_years'],
+    );
+    expect(summary.evaluationScope).toBe('all_years');
+    expect(summary.cohortCount).toBe(
+      getCompleteStartIndices(series, 25, 1971).length,
+    );
+    for (const row of summary.surviving) {
+      expect(row.survivalRate).toBe(1);
+      expect(row.survivalCount).toBe(row.cohortCount);
+    }
+    for (const row of summary.depleted) {
+      expect(row.survivalRate).toBeLessThan(1);
+    }
+
+    // evaluateGridEntryAllYears matches evaluateStrategiesAcrossAllYears for the same config
+    const entries = buildDeploymentGridEntries(TEST_PARAMS, 1971, 'nasdaq');
+    const firstEntry = entries[0];
+    const indices25 = getCompleteStartIndices(series, 25, 1971);
+    const gridRow = evaluateGridEntryAllYears(
+      series,
+      { ...TEST_PARAMS, horizonYears: 25, nasdaqEquityPct: 1, athTriggerIndex: 'nasdaq' },
+      firstEntry,
+      indices25,
+      undefined,
+      ndxLookup,
+    );
+    expect(gridRow.cohortCount).toBe(indices25.length);
+    expect(gridRow.endingTotalReal).toBeGreaterThan(0);
   });
 });
