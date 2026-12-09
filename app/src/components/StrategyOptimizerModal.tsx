@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Calendar,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   Info,
   Loader2,
   Play,
@@ -16,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_OPTIMIZER_PRIORITY,
   buildDeploymentGridEntries,
   evaluateGridEntry,
   evaluateStrategiesForYear,
@@ -23,12 +27,14 @@ import {
   getStartingInvestableCad,
   sortDepletedResults,
   sortSurvivingResults,
+  type GridSearchEntry,
 } from '../engine/simulator';
 import type {
   DailyPoint,
   GridIndexScope,
   MonthlyPoint,
   NasdaqLookup,
+  OptimizerPriorityMetric,
   SimulationParams,
   YearStrategyResult,
 } from '../engine/types';
@@ -53,6 +59,14 @@ interface StrategyOptimizerModalProps {
 }
 
 const CRISIS_YEARS = [1929, 1966, 1973, 2000, 2007, 2020, 2022];
+
+const PRIORITY_META: Record<
+  OptimizerPriorityMetric,
+  { label: string; hint: string }
+> = {
+  wealth: { label: 'Resulting Wealth', hint: 'Higher ending wealth' },
+  min_tight_years: { label: 'Minimum Tight Years', hint: 'Fewer tight yrs' },
+};
 
 function resolveInitialYear(selectedStartYm: string, availableYears: number[]): number {
   const parsed = Number(selectedStartYm.slice(0, 4));
@@ -85,6 +99,11 @@ export function StrategyOptimizerModal({
 }: StrategyOptimizerModalProps) {
   const availableYears = useMemo(() => getAvailableStartYears(series), [series]);
   const [initialSaved] = useState(() => loadSavedGridSearch());
+  const [rankingPriority, setRankingPriority] = useState<OptimizerPriorityMetric[]>(
+    () => initialSaved?.rankingPriority ?? [...DEFAULT_OPTIMIZER_PRIORITY],
+  );
+  const [draggedPriority, setDraggedPriority] =
+    useState<OptimizerPriorityMetric | null>(null);
   const [indexScope, setIndexScope] = useState<GridIndexScope>(
     () =>
       initialSaved?.indexScope ??
@@ -101,6 +120,7 @@ export function StrategyOptimizerModal({
     status: 'idle' | 'running' | 'stopped' | 'done';
     year: number;
     indexScope: GridIndexScope;
+    rankingPriority: OptimizerPriorityMetric[];
     evaluated: number;
     total: number;
     survivedCount: number;
@@ -117,6 +137,8 @@ export function StrategyOptimizerModal({
           status: initialSaved.status,
           year: initialSaved.year,
           indexScope: initialSaved.indexScope ?? 'both',
+          rankingPriority:
+            initialSaved.rankingPriority ?? [...DEFAULT_OPTIMIZER_PRIORITY],
           evaluated: initialSaved.evaluated,
           total: initialSaved.total,
           survivedCount: initialSaved.survivedCount,
@@ -130,6 +152,7 @@ export function StrategyOptimizerModal({
           status: 'idle',
           year: selectedYear,
           indexScope: resolveDefaultIndexScope(params.nasdaqEquityPct),
+          rankingPriority: [...DEFAULT_OPTIMIZER_PRIORITY],
           evaluated: 0,
           total: 0,
           survivedCount: 0,
@@ -178,8 +201,9 @@ export function StrategyOptimizerModal({
       scopedParams,
       dailySeries,
       nasdaqLookup,
+      rankingPriority,
     );
-  }, [open, series, selectedYear, scopedParams, dailySeries, nasdaqLookup]);
+  }, [open, series, selectedYear, scopedParams, dailySeries, nasdaqLookup, rankingPriority]);
 
   const gridEntries = useMemo(() => {
     if (!open) return [];
@@ -206,6 +230,7 @@ export function StrategyOptimizerModal({
         saveGridSearch({
           year: next.year,
           indexScope: next.indexScope,
+          rankingPriority: next.rankingPriority,
           status: 'stopped',
           evaluated: next.evaluated,
           total: next.total,
@@ -232,6 +257,7 @@ export function StrategyOptimizerModal({
       status: 'idle',
       year: selectedYear,
       indexScope,
+      rankingPriority,
       evaluated: 0,
       total: 0,
       survivedCount: 0,
@@ -241,7 +267,44 @@ export function StrategyOptimizerModal({
       runParams: null,
       savedAt: '',
     });
-  }, [selectedYear, indexScope]);
+  }, [selectedYear, indexScope, rankingPriority]);
+
+  const reorderPriority = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      if (
+        toIdx < 0 ||
+        toIdx >= rankingPriority.length ||
+        fromIdx === toIdx
+      ) {
+        return;
+      }
+      const next = [...rankingPriority];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      setRankingPriority(next);
+      resetToBaseline();
+    },
+    [rankingPriority, resetToBaseline],
+  );
+
+  const prevTightThresholdRef = useRef(params.tightThresholdPct);
+  useEffect(() => {
+    if (params.tightThresholdPct !== prevTightThresholdRef.current) {
+      prevTightThresholdRef.current = params.tightThresholdPct;
+      resetToBaseline();
+    } else if (
+      gridState.status !== 'idle' &&
+      gridState.runParams &&
+      gridState.runParams.tightThresholdPct !== params.tightThresholdPct
+    ) {
+      resetToBaseline();
+    }
+  }, [
+    params.tightThresholdPct,
+    gridState.status,
+    gridState.runParams,
+    resetToBaseline,
+  ]);
 
   // If the user closes the modal or switches year/scope while running, pause & save progress
   useEffect(() => {
@@ -262,38 +325,56 @@ export function StrategyOptimizerModal({
     };
   }, []);
 
-  const startGridSearch = () => {
-    if (gridEntries.length === 0) return;
+  const runGridSearchLoop = ({
+    entries,
+    runYear,
+    runScope,
+    runPriority,
+    runParamsSnapshot,
+    startIdx,
+    initialSurvivedCount,
+    initialSurvivingTop,
+    initialDepletedTop,
+    initialElapsedMs,
+  }: {
+    entries: GridSearchEntry[];
+    runYear: number;
+    runScope: GridIndexScope;
+    runPriority: OptimizerPriorityMetric[];
+    runParamsSnapshot: SimulationParams;
+    startIdx: number;
+    initialSurvivedCount: number;
+    initialSurvivingTop: YearStrategyResult[];
+    initialDepletedTop: YearStrategyResult[];
+    initialElapsedMs: number;
+  }) => {
+    if (entries.length === 0 || startIdx >= entries.length) return;
     abortRef.current = false;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
 
-    const total = gridEntries.length;
-    const runYear = selectedYear;
-    const runScope = indexScope;
-    const runParamsSnapshot: SimulationParams = {
-      ...scopedParams,
-      withdrawalOrder: [...scopedParams.withdrawalOrder],
-    };
+    const total = entries.length;
     const startTime = performance.now();
-    let idx = 0;
-    let survivedCount = 0;
-    const survivingTop: YearStrategyResult[] = [];
-    const depletedTop: YearStrategyResult[] = [];
+    let idx = startIdx;
+    let survivedCount = initialSurvivedCount;
+    const survivingTop: YearStrategyResult[] = [...initialSurvivingTop];
+    const depletedTop: YearStrategyResult[] = [...initialDepletedTop];
     let lastUiUpdate = 0;
+    let lastSaveTime = performance.now();
 
     setGridState({
       status: 'running',
       year: runYear,
       indexScope: runScope,
-      evaluated: 0,
+      rankingPriority: runPriority,
+      evaluated: idx,
       total,
-      survivedCount: 0,
-      elapsedMs: 0,
-      survivingTop: [],
-      depletedTop: [],
+      survivedCount,
+      elapsedMs: initialElapsedMs,
+      survivingTop: [...survivingTop],
+      depletedTop: [...depletedTop],
       runParams: runParamsSnapshot,
       savedAt: '',
     });
@@ -308,7 +389,7 @@ export function StrategyOptimizerModal({
           series,
           runYear,
           runParamsSnapshot,
-          gridEntries[idx],
+          entries[idx],
           dailySeries,
           nasdaqLookup,
         );
@@ -318,7 +399,7 @@ export function StrategyOptimizerModal({
           survivedCount += 1;
           const prevBestId = survivingTop[0]?.id;
           survivingTop.push(res);
-          survivingTop.sort(sortSurvivingResults);
+          survivingTop.sort((a, b) => sortSurvivingResults(a, b, runPriority));
           if (survivingTop.length > 25) {
             survivingTop.length = 25;
           }
@@ -336,15 +417,17 @@ export function StrategyOptimizerModal({
 
       const now = performance.now();
       const finished = idx >= total;
-      if (finished || foundNewBest || now - lastUiUpdate >= 100) {
+      const shouldCheckpoint = !finished && now - lastSaveTime >= 2000;
+      if (finished || foundNewBest || shouldCheckpoint || now - lastUiUpdate >= 100) {
         lastUiUpdate = now;
-        const elapsedMs = now - startTime;
-        const savedAt = finished
-          ? new Date().toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-          : '';
+        const elapsedMs = initialElapsedMs + (now - startTime);
+        const savedAt =
+          finished || shouldCheckpoint
+            ? new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : '';
         const snapSurviving = [...survivingTop];
         const snapDepleted = [...depletedTop];
 
@@ -352,6 +435,7 @@ export function StrategyOptimizerModal({
           status: finished ? 'done' : 'running',
           year: runYear,
           indexScope: runScope,
+          rankingPriority: runPriority,
           evaluated: idx,
           total,
           survivedCount,
@@ -362,11 +446,13 @@ export function StrategyOptimizerModal({
           savedAt,
         });
 
-        if (finished) {
+        if (finished || shouldCheckpoint) {
+          lastSaveTime = now;
           saveGridSearch({
             year: runYear,
             indexScope: runScope,
-            status: 'done',
+            rankingPriority: runPriority,
+            status: finished ? 'done' : 'stopped',
             evaluated: idx,
             total,
             survivedCount,
@@ -389,12 +475,68 @@ export function StrategyOptimizerModal({
     timerRef.current = window.setTimeout(stepChunk, 0);
   };
 
+  const startGridSearch = () => {
+    const runParamsSnapshot: SimulationParams = {
+      ...scopedParams,
+      withdrawalOrder: [...scopedParams.withdrawalOrder],
+    };
+    const entries = buildDeploymentGridEntries(
+      runParamsSnapshot,
+      selectedYear,
+      indexScope,
+    );
+    runGridSearchLoop({
+      entries,
+      runYear: selectedYear,
+      runScope: indexScope,
+      runPriority: [...rankingPriority],
+      runParamsSnapshot,
+      startIdx: 0,
+      initialSurvivedCount: 0,
+      initialSurvivingTop: [],
+      initialDepletedTop: [],
+      initialElapsedMs: 0,
+    });
+  };
+
+  const resumeGridSearch = () => {
+    if (gridState.status !== 'stopped' || !gridState.runParams) return;
+    const runParamsSnapshot: SimulationParams = {
+      ...gridState.runParams,
+      withdrawalOrder: [...gridState.runParams.withdrawalOrder],
+    };
+    const entries = buildDeploymentGridEntries(
+      runParamsSnapshot,
+      gridState.year,
+      gridState.indexScope,
+    );
+    if (gridState.evaluated >= entries.length) return;
+    runGridSearchLoop({
+      entries,
+      runYear: gridState.year,
+      runScope: gridState.indexScope,
+      runPriority: [...gridState.rankingPriority],
+      runParamsSnapshot,
+      startIdx: gridState.evaluated,
+      initialSurvivedCount: gridState.survivedCount,
+      initialSurvivingTop: gridState.survivingTop,
+      initialDepletedTop: gridState.depletedTop,
+      initialElapsedMs: gridState.elapsedMs,
+    });
+  };
+
   if (!open || !baselineSummary) return null;
 
   const isGridActive =
     gridState.status !== 'idle' &&
     gridState.year === selectedYear &&
-    gridState.indexScope === indexScope;
+    gridState.indexScope === indexScope &&
+    gridState.rankingPriority.join(',') === rankingPriority.join(',');
+  const canResume =
+    isGridActive &&
+    gridState.status === 'stopped' &&
+    gridState.runParams !== null &&
+    gridState.evaluated < gridState.total;
   const summary = isGridActive
     ? {
         ...baselineSummary,
@@ -595,6 +737,78 @@ export function StrategyOptimizerModal({
               </div>
             </div>
 
+            {/* Ranking Priority (Drag or Arrow to Reorder) */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-200">
+                  Ranking Priority
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Drag or use arrows to reorder (reordering resets saved search results)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {rankingPriority.map((metric, idx) => {
+                  const meta = PRIORITY_META[metric];
+                  return (
+                    <div
+                      key={metric}
+                      draggable
+                      onDragStart={() => setDraggedPriority(metric)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (!draggedPriority || draggedPriority === metric) return;
+                        reorderPriority(
+                          rankingPriority.indexOf(draggedPriority),
+                          idx,
+                        );
+                        setDraggedPriority(null);
+                      }}
+                      onDragEnd={() => setDraggedPriority(null)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition cursor-grab active:cursor-grabbing ${
+                        draggedPriority === metric
+                          ? 'bg-emerald-500/15 border-emerald-500/60 opacity-75'
+                          : 'bg-slate-900 border-slate-700 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-200 text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="font-medium text-slate-100 truncate">
+                          {meta.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] text-slate-400 hidden md:inline mr-1">
+                          {meta.hint}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderPriority(idx, idx - 1)}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          aria-label={`Move ${meta.label} up`}
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === rankingPriority.length - 1}
+                          onClick={() => reorderPriority(idx, idx + 1)}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-200 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          aria-label={`Move ${meta.label} down`}
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-slate-300">
                 <span className="font-semibold text-violet-300">
@@ -628,6 +842,17 @@ export function StrategyOptimizerModal({
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Current Sliders Only
+                      </button>
+                    )}
+                    {canResume && (
+                      <button
+                        type="button"
+                        onClick={resumeGridSearch}
+                        title={`Resume from combination ${(gridState.evaluated + 1).toLocaleString()} of ${gridState.total.toLocaleString()}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Resume
                       </button>
                     )}
                     <button
@@ -670,7 +895,7 @@ export function StrategyOptimizerModal({
                         {gridState.status === 'running'
                           ? `Searching… ${gridState.evaluated.toLocaleString()} / ${gridState.total.toLocaleString()} (${pct}%)`
                           : gridState.status === 'stopped'
-                            ? `Stopped at ${gridState.evaluated.toLocaleString()} / ${gridState.total.toLocaleString()} (${pct}%) — showing best found so far`
+                            ? `Stopped at ${gridState.evaluated.toLocaleString()} / ${gridState.total.toLocaleString()} (${pct}%) — showing best found so far (click Resume to continue)`
                             : `Completed ${gridState.evaluated.toLocaleString()} combinations`}
                       </span>
                     </div>
@@ -718,7 +943,8 @@ export function StrategyOptimizerModal({
                             : gridState.indexScope === 'nasdaq'
                               ? 'NASDAQ only'
                               : 'S&P & NASDAQ'}{' '}
-                          · {rp.province} {rp.filingStatus}
+                          · {rp.province} {rp.filingStatus} · Tight &lt;
+                          {Math.round(rp.tightThresholdPct * 100)}%
                         </span>
                         {settingsChanged && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
@@ -774,13 +1000,21 @@ export function StrategyOptimizerModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
                 <div className="text-[10px] text-slate-400">
                   Ending Wealth ({realMode ? 'Real' : 'Nom'})
                 </div>
                 <div className="font-bold text-emerald-400 text-sm mt-0.5">
                   {formatEndingWealth(summary.bestStrategy)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
+                <div className="text-[10px] text-slate-400">
+                  Tight Yrs (&lt;{Math.round(params.tightThresholdPct * 100)}%)
+                </div>
+                <div className="font-bold text-amber-300 text-sm mt-0.5">
+                  {(summary.bestStrategy.tightMonths / 12).toFixed(1)} yrs
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
@@ -837,7 +1071,14 @@ export function StrategyOptimizerModal({
               {isGridActive
                 ? `Top ${summary.surviving.length} Surviving Strategies (of ${summary.survivedCount.toLocaleString()} survived / ${summary.totalCount.toLocaleString()} evaluated)`
                 : `Surviving Strategies (${summary.surviving.length} / ${summary.totalCount})`}{' '}
-              — Ranked by Resulting Wealth ({realMode ? 'Real' : 'Nominal'})
+              — Ranked by{' '}
+              {rankingPriority
+                .map((m) =>
+                  m === 'wealth'
+                    ? `Resulting Wealth (${realMode ? 'Real' : 'Nominal'})`
+                    : 'Minimum Tight Years',
+                )
+                .join(' → ')}
             </h3>
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-xs text-left">
@@ -848,6 +1089,9 @@ export function StrategyOptimizerModal({
                     <th className="py-2.5 px-3 font-medium">Status</th>
                     <th className="py-2.5 px-3 font-medium text-right">
                       Ending Wealth ({realMode ? 'Real' : 'Nom'})
+                    </th>
+                    <th className="py-2.5 px-3 font-medium text-right">
+                      Tight Yrs (&lt;{Math.round(params.tightThresholdPct * 100)}%)
                     </th>
                     <th className="py-2.5 px-3 font-medium text-right">Min Real Wealth</th>
                     <th className="py-2.5 px-3 font-medium text-right">Max Portfolio DD</th>
@@ -877,6 +1121,9 @@ export function StrategyOptimizerModal({
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-100">
                         {formatEndingWealth(row)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-amber-300">
+                        {(row.tightMonths / 12).toFixed(1)} yrs
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-slate-300">
                         {formatCad(row.minTotalReal, true)}

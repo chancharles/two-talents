@@ -21,6 +21,7 @@ import type {
   MonthlyPoint,
   MonthlySnapshot,
   NasdaqLookup,
+  OptimizerPriorityMetric,
   RebalanceMode,
   SimulationParams,
   StrategyComparisonRow,
@@ -1704,7 +1705,8 @@ function simulateCohortDaily(
   let depletionYear: number | null = null;
   let minTotalNominal = startingTotalCad;
   let minTotalReal = startingTotalCad;
-  const tightThreshold = startingTotalCad * 0.45;
+  const tightThreshold =
+    startingTotalCad * Math.max(0, Math.min(1, params.tightThresholdPct));
   let tightMonths = 0;
   let maxRealPortfolioDrawdown = 0;
   let maxSp500DrawdownY1to5 = 0;
@@ -2346,7 +2348,8 @@ export function simulateCohort(
   let depletionYear: number | null = null;
   let minTotalNominal = startingTotalCad;
   let minTotalReal = startingTotalCad;
-  const tightThreshold = startingTotalCad * 0.45;
+  const tightThreshold =
+    startingTotalCad * Math.max(0, Math.min(1, params.tightThresholdPct));
   let tightMonths = 0;
   let maxRealPortfolioDrawdown = 0;
   let maxSp500DrawdownY1to5 = 0;
@@ -2826,12 +2829,18 @@ function findStartIndexForYear(series: MonthlyPoint[], year: number): number {
   return after >= 0 ? after : 0;
 }
 
+export const DEFAULT_OPTIMIZER_PRIORITY: OptimizerPriorityMetric[] = [
+  'wealth',
+  'min_tight_years',
+];
+
 export function evaluateStrategiesForYear(
   series: MonthlyPoint[],
   year: number,
   baseParams: SimulationParams,
   dailySeries?: DailyPoint[],
   nasdaqLookup?: NasdaqLookup,
+  rankingPriority: readonly OptimizerPriorityMetric[] = DEFAULT_OPTIMIZER_PRIORITY,
 ): YearStrategySummary {
   const startIdx = findStartIndexForYear(series, year);
   const startPt = series[startIdx];
@@ -2855,6 +2864,7 @@ export function evaluateStrategiesForYear(
       endingTotalReal: cohort.endingTotalReal,
       endingTotalNominal: cohort.endingTotalNominal,
       minTotalReal: cohort.minTotalReal,
+      tightMonths: cohort.tightMonths,
       maxRealPortfolioDrawdown: cohort.maxRealPortfolioDrawdown,
       longestUnderwaterMonths: cohort.longestUnderwaterMonths,
       paramsPatch: {
@@ -2864,7 +2874,9 @@ export function evaluateStrategiesForYear(
     };
   });
 
-  const surviving = results.filter((r) => r.survived).sort(sortSurvivingResults);
+  const surviving = results
+    .filter((r) => r.survived)
+    .sort((a, b) => sortSurvivingResults(a, b, rankingPriority));
   const depleted = results.filter((r) => !r.survived).sort(sortDepletedResults);
 
   const sample = results[0];
@@ -2883,9 +2895,23 @@ export function evaluateStrategiesForYear(
   };
 }
 
-export function sortSurvivingResults(a: YearStrategyResult, b: YearStrategyResult): number {
-  if (b.endingTotalReal !== a.endingTotalReal) {
-    return b.endingTotalReal - a.endingTotalReal;
+export function sortSurvivingResults(
+  a: YearStrategyResult,
+  b: YearStrategyResult,
+  priority: readonly OptimizerPriorityMetric[] = DEFAULT_OPTIMIZER_PRIORITY,
+): number {
+  for (const metric of priority) {
+    if (metric === 'wealth') {
+      if (b.endingTotalReal !== a.endingTotalReal) {
+        return b.endingTotalReal - a.endingTotalReal;
+      }
+    } else if (metric === 'min_tight_years') {
+      const aTight = a.tightMonths ?? 0;
+      const bTight = b.tightMonths ?? 0;
+      if (aTight !== bTight) {
+        return aTight - bTight;
+      }
+    }
   }
   if (b.minTotalReal !== a.minTotalReal) {
     return b.minTotalReal - a.minTotalReal;
@@ -3407,6 +3433,7 @@ export function evaluateGridEntry(
     endingTotalReal: cohort.endingTotalReal,
     endingTotalNominal: cohort.endingTotalNominal,
     minTotalReal: cohort.minTotalReal,
+    tightMonths: cohort.tightMonths,
     maxRealPortfolioDrawdown: cohort.maxRealPortfolioDrawdown,
     longestUnderwaterMonths: cohort.longestUnderwaterMonths,
     paramsPatch: entry.patch,

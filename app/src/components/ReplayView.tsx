@@ -338,7 +338,7 @@ export function ReplayView({
         <StatPill
           label="Min Real Wealth"
           value={formatCad(cohort.minTotalReal, true)}
-          tone={cohort.minTotalReal < cohort.startingTotalCad * 0.4 ? 'amber' : 'slate'}
+          tone={cohort.minTotalReal < cohort.startingTotalCad * params.tightThresholdPct ? 'amber' : 'slate'}
         />
         <StatPill
           label="Max Real Portfolio DD"

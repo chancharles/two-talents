@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, BookOpen, History, Info, Loader2, Trophy } from 'lucide-react';
 import { GauntletView } from './components/GauntletView';
 import { ReplayView } from './components/ReplayView';
@@ -20,7 +20,12 @@ import type {
   RawSp500File,
   SimulationParams,
 } from './engine/types';
-import { clearSavedParams, loadSavedParams, saveParams } from './utils/storage';
+import {
+  clearSavedGridSearch,
+  clearSavedParams,
+  loadSavedParams,
+  saveParams,
+} from './utils/storage';
 import { useDebouncedValue } from './utils/useDebouncedValue';
 
 type ActiveTab = 'gauntlet' | 'replay';
@@ -42,10 +47,18 @@ export function App() {
   const [selectedStartYm, setSelectedStartYm] = useState('1966-01');
   const [showStrategyGuide, setShowStrategyGuide] = useState(false);
   const [showOptimizer, setShowOptimizer] = useState(false);
+  const prevTightThresholdRef = useRef(params.tightThresholdPct);
 
   useEffect(() => {
     saveParams(params, DEFAULT_PARAMS);
   }, [params]);
+
+  useEffect(() => {
+    if (params.tightThresholdPct !== prevTightThresholdRef.current) {
+      prevTightThresholdRef.current = params.tightThresholdPct;
+      clearSavedGridSearch();
+    }
+  }, [params.tightThresholdPct]);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,6 +271,7 @@ export function App() {
                 summary={gauntletSummary}
                 realMode={realMode}
                 horizonYears={debouncedParams.horizonYears}
+                tightThresholdPct={debouncedParams.tightThresholdPct}
                 selectedStartYm={selectedStartYm}
                 onSelectCohort={(ym) => {
                   setSelectedStartYm(ym);

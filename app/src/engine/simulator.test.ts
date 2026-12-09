@@ -23,8 +23,15 @@ import {
   isCashStartStrategy,
   runHistoricalGauntlet,
   simulateCohort,
+  sortSurvivingResults,
 } from './simulator';
-import type { DailyPoint, MonthlyPoint, RawSp500File, SimulationParams } from './types';
+import type {
+  DailyPoint,
+  MonthlyPoint,
+  RawSp500File,
+  SimulationParams,
+  YearStrategyResult,
+} from './types';
 
 const TEST_PARAMS: SimulationParams = {
   ...DEFAULT_PARAMS,
@@ -1495,5 +1502,67 @@ describe('S&P 500 Simulation Engine', () => {
           (e.patch.initialWaitMonths ?? 0) > 0,
       ),
     ).toBe(false);
+  });
+
+  it('uses configurable tightThresholdPct and sorts surviving strategies by priority order', () => {
+    const idx2000 = findIndexByYm(series, '2000-01');
+    const loose = simulateCohort(series, idx2000, {
+      ...TEST_PARAMS,
+      horizonYears: 25,
+      tightThresholdPct: 0.3,
+      deploymentStrategy: 'dca',
+      dcaMonths: 24,
+      day1EquityPct: 0.05,
+      equityTargetPct: 1,
+      marketTimingStrategy: 'buy_and_hold',
+      simulationGranularity: 'monthly',
+    });
+    const strict = simulateCohort(series, idx2000, {
+      ...TEST_PARAMS,
+      horizonYears: 25,
+      tightThresholdPct: 0.7,
+      deploymentStrategy: 'dca',
+      dcaMonths: 24,
+      day1EquityPct: 0.05,
+      equityTargetPct: 1,
+      marketTimingStrategy: 'buy_and_hold',
+      simulationGranularity: 'monthly',
+    });
+    expect(strict.tightMonths).toBeGreaterThan(loose.tightMonths);
+
+    const makeRow = (
+      id: string,
+      endingTotalReal: number,
+      tightMonths: number,
+    ): YearStrategyResult => ({
+      id,
+      label: id,
+      deploymentStrategy: 'lump_sum',
+      marketTimingStrategy: 'buy_and_hold',
+      startYm: '2000-01',
+      endYm: '2025-01',
+      yearsSimulated: 25,
+      isPartial: false,
+      survived: true,
+      depletionYear: null,
+      endingTotalReal,
+      endingTotalNominal: endingTotalReal * 2,
+      minTotalReal: 1_000_000,
+      tightMonths,
+      maxRealPortfolioDrawdown: -0.3,
+      longestUnderwaterMonths: 24,
+    });
+    const highWealthMoreTight = makeRow('high-wealth', 2_500_000, 36);
+    const lowTightLessWealth = makeRow('low-tight', 1_900_000, 0);
+
+    const byWealth = [lowTightLessWealth, highWealthMoreTight].sort((a, b) =>
+      sortSurvivingResults(a, b, ['wealth', 'min_tight_years']),
+    );
+    expect(byWealth[0].id).toBe('high-wealth');
+
+    const byMinTight = [highWealthMoreTight, lowTightLessWealth].sort((a, b) =>
+      sortSurvivingResults(a, b, ['min_tight_years', 'wealth']),
+    );
+    expect(byMinTight[0].id).toBe('low-tight');
   });
 });

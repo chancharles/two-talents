@@ -96,6 +96,8 @@ export type ProvinceCode =
 
 export type FilingStatus = 'single' | 'couple';
 
+export type OptimizerPriorityMetric = 'wealth' | 'min_tight_years';
+
 export interface SimulationParams {
   // Accounts & FX
   nonRegCad: number;
@@ -111,6 +113,7 @@ export interface SimulationParams {
   horizonYears: number;
   province: ProvinceCode;
   filingStatus: FilingStatus;
+  tightThresholdPct: number;
   nonRegUnrealizedGainPct: number;
   cppOasAnnualCad: number;
   cppOasStartYear: number;
@@ -308,6 +311,7 @@ export interface YearStrategyResult {
   endingTotalReal: number;
   endingTotalNominal: number;
   minTotalReal: number;
+  tightMonths: number;
   maxRealPortfolioDrawdown: number;
   longestUnderwaterMonths: number;
   paramsPatch?: Partial<SimulationParams>;

@@ -25,6 +25,7 @@ interface GauntletViewProps {
   summary: GauntletSummary;
   realMode: boolean;
   horizonYears: number;
+  tightThresholdPct: number;
   selectedStartYm: string;
   onSelectCohort: (startYm: string) => void;
 }
@@ -52,6 +53,7 @@ export function GauntletView({
   summary,
   realMode,
   horizonYears,
+  tightThresholdPct,
   selectedStartYm,
   onSelectCohort,
 }: GauntletViewProps) {
@@ -91,7 +93,7 @@ export function GauntletView({
     for (const c of summary.completeCohorts) {
       if (!c.survived) {
         depleted += 1;
-      } else if (c.minTotalReal < c.startingTotalCad * 0.45) {
+      } else if (c.minTotalReal < c.startingTotalCad * tightThresholdPct) {
         tight += 1;
       } else {
         survivedComfortable += 1;
@@ -103,7 +105,7 @@ export function GauntletView({
       depleted,
       total: summary.completeCohorts.length,
     };
-  }, [summary.completeCohorts]);
+  }, [summary.completeCohorts, tightThresholdPct]);
 
   const { bestCohort, worstCohort } = useMemo(() => {
     let best: CohortResult | null = null;
@@ -143,7 +145,7 @@ export function GauntletView({
     if (!c.survived) {
       return 'bg-rose-500/20 border-rose-500/60 text-rose-200 hover:bg-rose-500/35';
     }
-    if (c.minTotalReal < c.startingTotalCad * 0.45) {
+    if (c.minTotalReal < c.startingTotalCad * tightThresholdPct) {
       return 'bg-amber-500/20 border-amber-500/50 text-amber-200 hover:bg-amber-500/35';
     }
     return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/30';
@@ -210,7 +212,7 @@ export function GauntletView({
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 text-amber-300">
                 <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/40 border border-amber-500" />
-                Tight (&lt;45% min real): <strong>{heatmapCounts.tight}</strong>
+                Tight (&lt;{Math.round(tightThresholdPct * 100)}% min real): <strong>{heatmapCounts.tight}</strong>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 border border-rose-500/30 px-2.5 py-1 text-rose-300">
                 <span className="w-2.5 h-2.5 rounded-sm bg-rose-500/40 border border-rose-500" />
@@ -276,7 +278,7 @@ export function GauntletView({
                       ? 'ring-1 ring-violet-400/80'
                       : '';
             const isTight =
-              c.survived && c.minTotalReal < c.startingTotalCad * 0.45;
+              c.survived && c.minTotalReal < c.startingTotalCad * tightThresholdPct;
             const tightLabel =
               c.tightMonths > 0 ? formatTightYears(c.tightMonths) : null;
             const tooltipTags = [

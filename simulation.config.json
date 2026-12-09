@@ -10,6 +10,7 @@
   "horizonYears": 40,
   "province": "ON",
   "filingStatus": "couple",
+  "tightThresholdPct": 0.45,
   "nonRegUnrealizedGainPct": 0,
   "cppOasAnnualCad": 0,
   "cppOasStartYear": 10,

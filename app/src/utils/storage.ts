@@ -1,6 +1,7 @@
 import { INITIAL_SIMULATION_PARAMS, parseSimulationParams } from '../engine/config';
 import type {
   GridIndexScope,
+  OptimizerPriorityMetric,
   SimulationParams,
   YearStrategyResult,
 } from '../engine/types';
@@ -11,6 +12,7 @@ export const GRID_SEARCH_STORAGE_KEY = 'two-talents.gridSearchResult.v1';
 export interface SavedGridSearch {
   year: number;
   indexScope?: GridIndexScope;
+  rankingPriority?: OptimizerPriorityMetric[];
   status: 'stopped' | 'done';
   evaluated: number;
   total: number;
@@ -106,16 +108,34 @@ export function loadSavedGridSearch(): SavedGridSearch | null {
       obj.indexScope === 'both'
         ? obj.indexScope
         : 'both';
+    const rawPriority = obj.rankingPriority;
+    const isValidPriority =
+      Array.isArray(rawPriority) &&
+      rawPriority.length === 2 &&
+      rawPriority.includes('wealth') &&
+      rawPriority.includes('min_tight_years');
+    const rankingPriority: OptimizerPriorityMetric[] = isValidPriority
+      ? (rawPriority as OptimizerPriorityMetric[])
+      : ['wealth', 'min_tight_years'];
+    const normalizeRows = (rows: unknown[]): YearStrategyResult[] =>
+      rows.map((item) => {
+        const r = item as Record<string, unknown>;
+        return {
+          ...(r as unknown as YearStrategyResult),
+          tightMonths: typeof r.tightMonths === 'number' ? r.tightMonths : 0,
+        };
+      });
     return {
       year: obj.year,
       indexScope,
+      rankingPriority,
       status: obj.status,
       evaluated: obj.evaluated,
       total: obj.total,
       survivedCount: obj.survivedCount,
       elapsedMs: obj.elapsedMs,
-      survivingTop: obj.survivingTop as YearStrategyResult[],
-      depletedTop: obj.depletedTop as YearStrategyResult[],
+      survivingTop: normalizeRows(obj.survivingTop),
+      depletedTop: normalizeRows(obj.depletedTop),
       runParams,
       savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : '',
     };

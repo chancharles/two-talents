@@ -449,6 +449,21 @@ export function Sidebar({
           onChange={(v) => update('fxUsdToCad', v)}
         />
 
+        <div className="space-y-1">
+          <SliderField
+            label="Tight Balance Threshold"
+            display={`${Math.round(params.tightThresholdPct * 100)}% of start`}
+            min={0.1}
+            max={0.9}
+            step={0.05}
+            value={params.tightThresholdPct}
+            onChange={(v) => update('tightThresholdPct', v)}
+          />
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Cohorts dipping below this % of starting real wealth are marked Tight (changing resets Find Best Strategy).
+          </p>
+        </div>
+
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
           <div>
             <span className="font-semibold text-emerald-300">Canadian Tax Brackets:</span>{' '}
