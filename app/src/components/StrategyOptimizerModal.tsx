@@ -25,8 +25,8 @@ import {
   evaluateGridEntryAllYears,
   evaluateStrategiesAcrossAllYears,
   evaluateStrategiesForYear,
+  getAllStartIndices,
   getAvailableStartYears,
-  getCompleteStartIndices,
   getStartingInvestableCad,
   sortDepletedResults,
   sortSurvivingResults,
@@ -117,6 +117,16 @@ export function StrategyOptimizerModal({
     useState<OptimizerEvaluationScope>(
       () => initialSaved?.evaluationScope ?? 'single_year',
     );
+  const [allYearsStartYear, setAllYearsStartYear] = useState<number>(() => {
+    if (initialSaved?.evaluationScope === 'all_years') {
+      const initMin =
+        (initialSaved.indexScope ?? 'both') === 'sp500' ? 1928 : 1971;
+      return Math.max(initMin, initialSaved.year);
+    }
+    return resolveDefaultIndexScope(params.nasdaqEquityPct) === 'sp500'
+      ? 1928
+      : 1971;
+  });
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     if (initialSaved && availableYears.includes(initialSaved.year)) {
       return initialSaved.year;
@@ -204,18 +214,28 @@ export function StrategyOptimizerModal({
     return params;
   }, [params, indexScope]);
 
+  const minAllYearsStart = indexScope === 'sp500' ? 1928 : 1971;
+  const effectiveAllYearsStart = Math.max(minAllYearsStart, allYearsStartYear);
+  const allYearsAvailableStarts = useMemo(
+    () => availableYears.filter((yr) => yr >= minAllYearsStart),
+    [availableYears, minAllYearsStart],
+  );
   const effectiveGridYear =
-    evaluationScope === 'all_years'
-      ? indexScope === 'sp500'
-        ? 1928
-        : 1971
-      : selectedYear;
+    evaluationScope === 'all_years' ? effectiveAllYearsStart : selectedYear;
+
+  const handleSelectIndexScope = (nextScope: GridIndexScope) => {
+    const prevMin = indexScope === 'sp500' ? 1928 : 1971;
+    const nextMin = nextScope === 'sp500' ? 1928 : 1971;
+    if (allYearsStartYear < nextMin || allYearsStartYear === prevMin) {
+      setAllYearsStartYear(nextMin);
+    }
+    setIndexScope(nextScope);
+  };
 
   const allYearsIndices = useMemo(() => {
     if (!open || evaluationScope !== 'all_years') return [];
-    const minYear = indexScope === 'sp500' ? 1928 : 1971;
-    return getCompleteStartIndices(series, params.horizonYears, minYear);
-  }, [open, evaluationScope, indexScope, series, params.horizonYears]);
+    return getAllStartIndices(series, effectiveAllYearsStart);
+  }, [open, evaluationScope, series, effectiveAllYearsStart]);
 
   const baselineSummary = useMemo(() => {
     if (!open) return null;
@@ -227,6 +247,7 @@ export function StrategyOptimizerModal({
         dailySeries,
         nasdaqLookup,
         rankingPriority,
+        effectiveAllYearsStart,
       );
     }
     return evaluateStrategiesForYear(
@@ -247,6 +268,7 @@ export function StrategyOptimizerModal({
     dailySeries,
     nasdaqLookup,
     rankingPriority,
+    effectiveAllYearsStart,
   ]);
 
   const gridEntries = useMemo(() => {
@@ -357,13 +379,13 @@ export function StrategyOptimizerModal({
     const scopeMismatch =
       evaluationScope !== gridState.evaluationScope ||
       indexScope !== gridState.indexScope ||
-      (evaluationScope === 'single_year' && selectedYear !== gridState.year);
+      effectiveGridYear !== gridState.year;
     if ((!open || scopeMismatch) && gridState.status === 'running') {
       stopGridSearch();
     }
   }, [
     open,
-    selectedYear,
+    effectiveGridYear,
     indexScope,
     evaluationScope,
     gridState.year,
@@ -411,7 +433,7 @@ export function StrategyOptimizerModal({
     const minYear = runScope === 'sp500' ? 1928 : 1971;
     const startIndicesForAll =
       runEvalScope === 'all_years'
-        ? getCompleteStartIndices(series, runParamsSnapshot.horizonYears, minYear)
+        ? getAllStartIndices(series, Math.max(minYear, runYear))
         : [];
     if (runEvalScope === 'all_years' && startIndicesForAll.length === 0) return;
 
@@ -611,7 +633,7 @@ export function StrategyOptimizerModal({
   const isGridActive =
     gridState.status !== 'idle' &&
     gridState.evaluationScope === evaluationScope &&
-    (evaluationScope === 'all_years' || gridState.year === selectedYear) &&
+    gridState.year === effectiveGridYear &&
     gridState.indexScope === indexScope &&
     gridState.rankingPriority.join(',') === rankingPriority.join(',');
   const canResume =
@@ -793,17 +815,72 @@ export function StrategyOptimizerModal({
                 ))}
               </div>
             </>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-slate-200">
-                <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="font-medium">{summary.eraLabel}</span>
+          ) : (() => {
+            const allYearsIdx = allYearsAvailableStarts.indexOf(effectiveAllYearsStart);
+            const canAllPrev = allYearsIdx > 0;
+            const canAllNext =
+              allYearsIdx >= 0 && allYearsIdx < allYearsAvailableStarts.length - 1;
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-200">
+                      Starting Year
+                    </span>
+                    <div className="inline-flex items-center gap-1 ml-1">
+                      <button
+                        type="button"
+                        disabled={!canAllPrev}
+                        onClick={() =>
+                          canAllPrev &&
+                          setAllYearsStartYear(allYearsAvailableStarts[allYearsIdx - 1])
+                        }
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
+                        aria-label="Previous starting year"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <select
+                        value={effectiveAllYearsStart}
+                        onChange={(e) => setAllYearsStartYear(Number(e.target.value))}
+                        aria-label="Select All Years starting year"
+                        className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-emerald-500"
+                      >
+                        {allYearsAvailableStarts.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!canAllNext}
+                        onClick={() =>
+                          canAllNext &&
+                          setAllYearsStartYear(allYearsAvailableStarts[allYearsIdx + 1])
+                        }
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer disabled:cursor-not-allowed"
+                        aria-label="Next starting year"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      (min {minAllYearsStart})
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
+                    <span className="font-medium text-slate-100">{summary.eraLabel}</span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Evaluates every start year from {effectiveAllYearsStart} through the end of available data (including partial horizons). Requires 100% survival; Ending Wealth &amp; Tight Years are averaged.
+                </p>
               </div>
-              <span className="text-[11px] text-slate-400">
-                Requires 100% survival across all cohorts; Ending Wealth &amp; Tight Years are averaged.
-              </span>
-            </div>
-          )}
+            );
+          })()}
 
           {summary.isPartial && (
             <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
@@ -833,7 +910,7 @@ export function StrategyOptimizerModal({
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setIndexScope(opt.value)}
+                      onClick={() => handleSelectIndexScope(opt.value)}
                       className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
                         indexScope === opt.value
                           ? 'bg-emerald-600 text-white'
@@ -1068,7 +1145,7 @@ export function StrategyOptimizerModal({
                           {rp.simulationGranularity} · {rp.withdrawalStrategy} ·{' '}
                           {Math.round(rp.currentEquityPct * 100)}% current eq ·{' '}
                           {gridState.evaluationScope === 'all_years'
-                            ? `All Years (${gridState.indexScope === 'sp500' ? '1928+' : '1971+'})`
+                            ? `All Years (${gridState.year}+)`
                             : `Start ${gridState.year}`}{' '}
                           ·{' '}
                           {gridState.indexScope === 'sp500'
@@ -1102,7 +1179,7 @@ export function StrategyOptimizerModal({
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
                     <ShieldCheck className="w-4 h-4" />
                     {evaluationScope === 'all_years'
-                      ? '#1 Best Strategy Across All Years'
+                      ? `#1 Best Strategy Across All Years (${effectiveAllYearsStart}+)`
                       : `#1 Best Strategy for ${summary.year}`}
                   </span>
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 font-medium">

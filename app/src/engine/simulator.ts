@@ -2834,6 +2834,22 @@ export const DEFAULT_OPTIMIZER_PRIORITY: OptimizerPriorityMetric[] = [
   'min_tight_years',
 ];
 
+export function getAllStartIndices(
+  series: MonthlyPoint[],
+  minYear = 1928,
+): number[] {
+  const indices: number[] = [];
+  const seen = new Set<number>();
+  for (let i = 0; i < series.length - 12; i += 1) {
+    const pt = series[i];
+    if (pt.year < minYear) continue;
+    if (seen.has(pt.year)) continue;
+    seen.add(pt.year);
+    indices.push(i);
+  }
+  return indices;
+}
+
 export function getCompleteStartIndices(
   series: MonthlyPoint[],
   horizonYears: number,
@@ -2925,13 +2941,14 @@ export function evaluateStrategiesAcrossAllYears(
   dailySeries?: DailyPoint[],
   nasdaqLookup?: NasdaqLookup,
   rankingPriority: readonly OptimizerPriorityMetric[] = DEFAULT_OPTIMIZER_PRIORITY,
+  startYear?: number,
 ): YearStrategySummary {
-  const minYear = indexScope === 'sp500' ? 1928 : 1971;
-  const startIndices = getCompleteStartIndices(
-    series,
-    baseParams.horizonYears,
-    minYear,
+  const minAllowedYear = indexScope === 'sp500' ? 1928 : 1971;
+  const effectiveStartYear = Math.max(
+    minAllowedYear,
+    startYear ?? minAllowedYear,
   );
+  const startIndices = getAllStartIndices(series, effectiveStartYear);
   const configs = buildDeploymentCombinationConfigs(baseParams);
 
   const results: YearStrategyResult[] =
@@ -2968,12 +2985,12 @@ export function evaluateStrategiesAcrossAllYears(
     startIndices.length > 0 ? series[startIndices[startIndices.length - 1]] : null;
   const eraLabel =
     firstStart && lastStart
-      ? `All Complete Eras (${firstStart.year}–${lastStart.year}, ${startIndices.length} cohorts)`
-      : `No complete ${baseParams.horizonYears}-yr eras from ${minYear}`;
+      ? `All Eras (${firstStart.year}–${lastStart.year}, ${startIndices.length} cohorts, incl. partial)`
+      : `No eras available from ${effectiveStartYear}`;
 
   return {
-    year: firstStart?.year ?? minYear,
-    startYm: firstStart?.ym ?? `${minYear}-01`,
+    year: firstStart?.year ?? effectiveStartYear,
+    startYm: firstStart?.ym ?? `${effectiveStartYear}-01`,
     endYm: results[0]?.endYm ?? '',
     eraLabel,
     yearsSimulated: results[0]?.yearsSimulated ?? baseParams.horizonYears,

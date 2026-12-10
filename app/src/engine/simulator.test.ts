@@ -21,6 +21,7 @@ import {
   evaluateGridEntryAllYears,
   evaluateStrategiesAcrossAllYears,
   evaluateStrategiesForYear,
+  getAllStartIndices,
   getAvailableStartYears,
   getCompleteStartIndices,
   isCashStartStrategy,
@@ -1569,48 +1570,80 @@ describe('S&P 500 Simulation Engine', () => {
     expect(byMinTight[0].id).toBe('low-tight');
   });
 
-  it('evaluates All Years mode with 1928+ for S&P, 1971+ for NASDAQ, 100% survival filter, and averaged metrics', () => {
-    const spIndices = getCompleteStartIndices(series, 40, 1928);
-    const ndxIndices = getCompleteStartIndices(series, 40, 1971);
-    expect(series[spIndices[0]].year).toBe(1928);
-    expect(series[ndxIndices[0]].year).toBe(1971);
-    expect(spIndices.length).toBeGreaterThan(ndxIndices.length);
+  it('evaluates All Years mode with 1928+ for S&P, 1971+ for NASDAQ/both, partial cohorts, and custom startYear', () => {
+    const spAll = getAllStartIndices(series, 1928);
+    const spComplete = getCompleteStartIndices(series, 40, 1928);
+    const ndxAll = getAllStartIndices(series, 1971);
+    const customAll = getAllStartIndices(series, 2000);
+    expect(series[spAll[0]].year).toBe(1928);
+    expect(series[ndxAll[0]].year).toBe(1971);
+    expect(series[customAll[0]].year).toBe(2000);
+    expect(spAll.length).toBeGreaterThan(spComplete.length);
+    expect(spAll.length).toBeGreaterThan(ndxAll.length);
+    expect(ndxAll.length).toBeGreaterThan(customAll.length);
 
     const ndxSeries = buildMonthlySeries(nasdaqRaw as RawSp500File);
     const ndxLookup = buildNasdaqLookup(ndxSeries);
-    const summary = evaluateStrategiesAcrossAllYears(
+
+    // Enforces 1971 minimum for NASDAQ even if 1950 is passed
+    const ndxClamped = evaluateStrategiesAcrossAllYears(
       series,
       { ...TEST_PARAMS, horizonYears: 25 },
       'nasdaq',
       undefined,
       ndxLookup,
       ['wealth', 'min_tight_years'],
+      1950,
     );
-    expect(summary.evaluationScope).toBe('all_years');
-    expect(summary.cohortCount).toBe(
-      getCompleteStartIndices(series, 25, 1971).length,
-    );
-    for (const row of summary.surviving) {
+    expect(ndxClamped.evaluationScope).toBe('all_years');
+    expect(ndxClamped.year).toBe(1971);
+    expect(ndxClamped.cohortCount).toBe(ndxAll.length);
+    for (const row of ndxClamped.surviving) {
       expect(row.survivalRate).toBe(1);
       expect(row.survivalCount).toBe(row.cohortCount);
     }
-    for (const row of summary.depleted) {
+    for (const row of ndxClamped.depleted) {
       expect(row.survivalRate).toBeLessThan(1);
     }
 
-    // evaluateGridEntryAllYears matches evaluateStrategiesAcrossAllYears for the same config
-    const entries = buildDeploymentGridEntries(TEST_PARAMS, 1971, 'nasdaq');
+    // Enforces 1971 minimum for 'both' (S&P & NASDAQ)
+    const bothClamped = evaluateStrategiesAcrossAllYears(
+      series,
+      { ...TEST_PARAMS, horizonYears: 25 },
+      'both',
+      undefined,
+      ndxLookup,
+      ['wealth', 'min_tight_years'],
+      1950,
+    );
+    expect(bothClamped.year).toBe(1971);
+    expect(bothClamped.cohortCount).toBe(ndxAll.length);
+
+    // Respects custom startYear >= minimum (e.g. 2000)
+    const customSummary = evaluateStrategiesAcrossAllYears(
+      series,
+      { ...TEST_PARAMS, horizonYears: 25 },
+      'sp500',
+      undefined,
+      ndxLookup,
+      ['wealth', 'min_tight_years'],
+      2000,
+    );
+    expect(customSummary.year).toBe(2000);
+    expect(customSummary.cohortCount).toBe(customAll.length);
+
+    // evaluateGridEntryAllYears matches All Years cohort count (including partial)
+    const entries = buildDeploymentGridEntries(TEST_PARAMS, 2000, 'sp500');
     const firstEntry = entries[0];
-    const indices25 = getCompleteStartIndices(series, 25, 1971);
     const gridRow = evaluateGridEntryAllYears(
       series,
-      { ...TEST_PARAMS, horizonYears: 25, nasdaqEquityPct: 1, athTriggerIndex: 'nasdaq' },
+      { ...TEST_PARAMS, horizonYears: 25 },
       firstEntry,
-      indices25,
+      customAll,
       undefined,
       ndxLookup,
     );
-    expect(gridRow.cohortCount).toBe(indices25.length);
+    expect(gridRow.cohortCount).toBe(customAll.length);
     expect(gridRow.endingTotalReal).toBeGreaterThan(0);
   });
 });
