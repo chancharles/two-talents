@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, BookOpen, History, Info, Loader2, Trophy } from 'lucide-react';
+import { BarChart3, BookOpen, History, Info, Loader2, ShieldCheck, Trophy, X } from 'lucide-react';
 import { GauntletView } from './components/GauntletView';
 import { ReplayView } from './components/ReplayView';
 import { Sidebar } from './components/Sidebar';
@@ -47,6 +47,7 @@ export function App() {
   const [selectedStartYm, setSelectedStartYm] = useState('1966-01');
   const [showStrategyGuide, setShowStrategyGuide] = useState(false);
   const [showOptimizer, setShowOptimizer] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const prevTightThresholdRef = useRef(params.tightThresholdPct);
 
   useEffect(() => {
@@ -244,6 +245,16 @@ export function App() {
                 label="Era Replay"
               />
             </nav>
+
+            <button
+              type="button"
+              onClick={() => setShowPrivacy(true)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Privacy & Terms
+            </button>
+
           </div>
         </div>
       </header>
@@ -298,6 +309,61 @@ export function App() {
           </div>
         </div>
       </main>
+
+      <footer className="border-t border-slate-800/80 py-4 text-center text-xs text-slate-400">
+        © {new Date().getFullYear()}{' '}
+        <a
+          href="https://www.ambrosesoft.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sky-300 hover:text-sky-200 underline underline-offset-2"
+        >
+          Ambrose Software
+        </a>
+      </footer>
+
+      {showPrivacy && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setShowPrivacy(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Privacy & Terms of Use"
+            className="relative max-w-md w-full rounded-2xl bg-slate-900 border border-slate-700 p-6 space-y-3 text-sm text-slate-200 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => setShowPrivacy(false)}
+              className="absolute top-3 right-3 text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <h2 className="text-base font-semibold text-slate-50">Privacy &amp; Terms of Use</h2>
+            <h3 className="text-sm font-semibold text-slate-100">Data Privacy</h3>
+            <p>
+              Nothing is transferred over the internet. All calculations are done locally in your
+              browser, but your settings and results are stored in the browser&apos;s local storage.
+            </p>
+            <p>
+              If you are using this tool on a public computer and privacy is important to you, make
+              sure to hit the <strong>Reset</strong> button to clear the local storage.
+            </p>
+            <h3 className="text-sm font-semibold text-slate-100 pt-1">Terms &amp; Conditions</h3>
+            <p>
+              This tool is provided for educational and illustrative purposes only and is not
+              financial, investment, tax, or legal advice. Results are based on historical data and
+              simplified assumptions; past performance does not guarantee future results. Use it at
+              your own risk. The authors and Ambrose Software accept no liability for any loss or
+              decision arising from its use. Consult a qualified professional before making
+              financial decisions.
+            </p>
+          </div>
+        </div>
+      )}
 
       <StrategyGuideModal
         open={showStrategyGuide}

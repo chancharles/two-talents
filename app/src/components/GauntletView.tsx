@@ -338,6 +338,12 @@ export function GauntletView({
           <div className="pt-3 border-t border-slate-800/80 space-y-2">
             <div className="text-xs font-medium text-slate-400">
               Partial-Horizon Stress Tests (&lt;{horizonYears} yrs available through 2026-11 — excluded from {horizonYears}-yr survival rate)
+              {' · '}
+              Partial Survival Rate:{' '}
+              <strong className="text-slate-200">
+                {summary.partialCohorts.filter((c) => c.survived).length} of {summary.partialCohorts.length} (
+                {formatPct(summary.partialCohorts.filter((c) => c.survived).length / summary.partialCohorts.length, 1)})
+              </strong>
             </div>
             <div className="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-12 gap-1.5">
               {summary.partialCohorts.map((c) => {
@@ -347,15 +353,20 @@ export function GauntletView({
                     key={c.startYm}
                     type="button"
                     onClick={() => onSelectCohort(c.startYm)}
-                    className={`rounded-md border px-1.5 py-1.5 text-center text-[11px] transition cursor-pointer ${
-                      crash
-                        ? 'bg-violet-500/15 border-violet-400/60 text-violet-100 hover:bg-violet-500/25 ring-1 ring-violet-400/80'
-                        : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700'
-                    } ${selectedStartYm === c.startYm ? 'ring-2 ring-sky-400' : ''}`}
-                    title={`${c.startYm} (${c.yearsSimulated} yrs elapsed): ${formatCad(endingValue(c), true)}${crash ? ` · ${crash.full}` : ''}`}
+                    className={`rounded-md border px-1.5 py-1.5 text-center text-[11px] transition cursor-pointer ${getTileColor(c)} ${
+                      selectedStartYm === c.startYm
+                        ? 'ring-2 ring-white'
+                        : crash
+                          ? 'ring-1 ring-violet-400/80'
+                          : ''
+                    }`}
+                    title={`${c.startYm} (${c.yearsSimulated} yrs elapsed): ${c.survived ? `Survived (${formatCad(endingValue(c), true)})` : `Depleted Yr ${c.depletionYear}`}${crash ? ` · ${crash.full}` : ''}`}
                   >
                     <div className="font-semibold">{c.startYear}</div>
-                    <div className="text-[9px] text-slate-400">{c.yearsSimulated}y</div>
+                    <div className="text-[9px] opacity-75">{c.yearsSimulated}y</div>
+                    <div className="text-[10px] opacity-85 truncate">
+                      {c.survived ? formatCad(endingValue(c), true) : `Yr ${c.depletionYear}`}
+                    </div>
                     {crash && (
                       <div className="text-[9px] font-semibold text-violet-300 leading-tight truncate">
                         {crash.short}

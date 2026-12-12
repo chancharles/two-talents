@@ -203,7 +203,7 @@ export function Sidebar({
             type="button"
             onClick={onReset}
             className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
-            title="Reset to simulation.config.json defaults and clear saved changes"
+            title="Resets to defaults and removes all locally stored data in this browser"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
