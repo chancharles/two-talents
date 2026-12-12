@@ -161,7 +161,7 @@ function main(): void {
   }
 
   const investable = getStartingInvestableCad(params);
-  console.log('=== Two Talents Model Evaluation ===');
+  console.log('=== Lagom Retire Model Evaluation ===');
   console.log(
     `Start: ${cohort.startYm} -> ${cohort.endYm} (${cohort.yearsSimulated} yrs${cohort.isPartial ? ', partial' : ''}) | Granularity: ${params.simulationGranularity}`,
   );

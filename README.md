@@ -1,4 +1,4 @@
-# Two Talents — Canadian Retirement Runway Simulator
+# The Lagom Retirement Planner — A Right-Sized Retirement Simulator for Canadians
 
 An interactive retirement backtesting & simulation app powered by Yahoo Finance historical daily data for **S&P 500** ([`data/sp500.json`](data/sp500.json), `^GSPC`, 1927–2026) and **NASDAQ Composite** ([`data/nasdaq.json`](data/nasdaq.json), `^IXIC`, 1971–2026), managed via `mise`.
 
@@ -96,7 +96,7 @@ mise run check      # Runs typecheck + test + build
   - **Market Timing**: Buy & Hold, Sell at `-N%` ATH → Timed Re-Entry, and Dip Buy (`-15/-30/-40%`) → ATH Sell (`+15/+30/+40%`).
   - **Withdrawal & Reserve**: Fixed, 5-Yr Cash-Bucket Volatility Shield, Dynamic Guardrails, and Cash-Bucket + Guardrails, paired with `Dynamic Bucket` or `Spend First (Yr 1–5)` reserve modes.
 - **Price-Only Index Caveat**: Both `^GSPC` and `^IXIC` datasets are price-only; use **Equity Dividend Yield Add-Back** (plus **Bond %**, **Cash %**, and **MER %**) to model total returns.
-- **Local Storage Persistence**: All sidebar parameter changes persist in `localStorage` (`two-talents.simulationParams.v1`). Clicking **Reset** clears `localStorage` and restores [`simulation.config.json`](simulation.config.json) defaults.
+- **Local Storage Persistence**: All sidebar parameter changes persist in `localStorage` (`lagom-retire.simulationParams.v1`). Clicking **Reset** clears `localStorage` and restores [`simulation.config.json`](simulation.config.json) defaults.
 
 ---
 

@@ -141,8 +141,11 @@ export function App() {
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50">
-              Two Talents - A Canadian Retirement Runway Simulator
+              The Lagom Retirement Planner
             </h1>
+            <p>
+             A Right-Sized Retirement Simulator for Canadians
+            </p>
             <p className="text-xs text-slate-400">
               Backtested on Yahoo Finance ^GSPC ({meta?.startDate} → {meta?.endDate},{' '}
               {meta?.count.toLocaleString()} days) &amp; ^IXIC ({nasdaqMeta?.startDate} →{' '}

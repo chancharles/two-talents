@@ -7,8 +7,8 @@ import type {
   YearStrategyResult,
 } from '../engine/types';
 
-export const PARAMS_STORAGE_KEY = 'two-talents.simulationParams.v1';
-export const GRID_SEARCH_STORAGE_KEY = 'two-talents.gridSearchResult.v1';
+export const PARAMS_STORAGE_KEY = 'lagom-retire.simulationParams.v1';
+export const GRID_SEARCH_STORAGE_KEY = 'lagom-retire.gridSearchResult.v1';
 
 export interface SavedGridSearch {
   year: number;

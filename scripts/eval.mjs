@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { buildSync } from 'esbuild';
 
 const entry = path.resolve(process.cwd(), 'scripts/evaluate-model.ts');
-const tmpOut = path.join(os.tmpdir(), `two-talents-eval-${process.pid}.mjs`);
+const tmpOut = path.join(os.tmpdir(), `lagom-retire-eval-${process.pid}.mjs`);
 
 try {
   buildSync({
