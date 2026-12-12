@@ -11,6 +11,7 @@
   "province": "ON",
   "filingStatus": "couple",
   "tightThresholdPct": 0.45,
+  "includePartialHorizon": true,
   "nonRegUnrealizedGainPct": 0,
   "cppOasAnnualCad": 0,
   "cppOasStartYear": 10,

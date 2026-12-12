@@ -85,12 +85,15 @@ describe('S&P 500 Simulation Engine', () => {
   });
 
   it('runs all complete 40-year rolling cohorts (1928-1986) and compares strategies', () => {
-    const gauntlet = runHistoricalGauntlet(series, TEST_PARAMS);
+    const gauntlet = runHistoricalGauntlet(series, {
+      ...TEST_PARAMS,
+      includePartialHorizon: false,
+    });
     expect(gauntlet.totalCompleteCount).toBe(59); // 1928..1986 inclusive
     expect(gauntlet.partialCohorts.length).toBeGreaterThan(30);
     expect(gauntlet.survivalRate).toBeGreaterThan(0.8);
 
-    const rows = compareStrategies(series, TEST_PARAMS);
+    const rows = compareStrategies(series, { ...TEST_PARAMS, includePartialHorizon: false });
     expect(rows.length).toBe(7);
     for (const row of rows) {
       expect(row.totalCompleteCount).toBe(59);
@@ -431,7 +434,7 @@ describe('S&P 500 Simulation Engine', () => {
     // Full daily gauntlet completes cleanly
     const dailyGauntlet = runHistoricalGauntlet(
       series,
-      { ...TEST_PARAMS, simulationGranularity: 'daily' },
+      { ...TEST_PARAMS, simulationGranularity: 'daily', includePartialHorizon: false },
       dailySeries,
     );
     expect(dailyGauntlet.totalCompleteCount).toBe(59);
@@ -1588,7 +1591,7 @@ describe('S&P 500 Simulation Engine', () => {
     // Enforces 1971 minimum for NASDAQ even if 1950 is passed
     const ndxClamped = evaluateStrategiesAcrossAllYears(
       series,
-      { ...TEST_PARAMS, horizonYears: 25 },
+      { ...TEST_PARAMS, horizonYears: 25, includePartialHorizon: true },
       'nasdaq',
       undefined,
       ndxLookup,
@@ -1609,7 +1612,7 @@ describe('S&P 500 Simulation Engine', () => {
     // Enforces 1971 minimum for 'both' (S&P & NASDAQ)
     const bothClamped = evaluateStrategiesAcrossAllYears(
       series,
-      { ...TEST_PARAMS, horizonYears: 25 },
+      { ...TEST_PARAMS, horizonYears: 25, includePartialHorizon: true },
       'both',
       undefined,
       ndxLookup,
@@ -1622,7 +1625,7 @@ describe('S&P 500 Simulation Engine', () => {
     // Respects custom startYear >= minimum (e.g. 2000)
     const customSummary = evaluateStrategiesAcrossAllYears(
       series,
-      { ...TEST_PARAMS, horizonYears: 25 },
+      { ...TEST_PARAMS, horizonYears: 25, includePartialHorizon: true },
       'sp500',
       undefined,
       ndxLookup,
@@ -1637,7 +1640,7 @@ describe('S&P 500 Simulation Engine', () => {
     const firstEntry = entries[0];
     const gridRow = evaluateGridEntryAllYears(
       series,
-      { ...TEST_PARAMS, horizonYears: 25 },
+      { ...TEST_PARAMS, horizonYears: 25, includePartialHorizon: true },
       firstEntry,
       customAll,
       undefined,

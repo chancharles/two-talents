@@ -49,6 +49,7 @@ export function App() {
   const [showOptimizer, setShowOptimizer] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const prevTightThresholdRef = useRef(params.tightThresholdPct);
+  const prevIncludePartialRef = useRef(params.includePartialHorizon);
 
   useEffect(() => {
     saveParams(params, DEFAULT_PARAMS);
@@ -60,6 +61,13 @@ export function App() {
       clearSavedGridSearch();
     }
   }, [params.tightThresholdPct]);
+
+  useEffect(() => {
+    if (params.includePartialHorizon !== prevIncludePartialRef.current) {
+      prevIncludePartialRef.current = params.includePartialHorizon;
+      clearSavedGridSearch();
+    }
+  }, [params.includePartialHorizon]);
 
   useEffect(() => {
     let cancelled = false;
@@ -285,6 +293,7 @@ export function App() {
                 summary={gauntletSummary}
                 realMode={realMode}
                 horizonYears={debouncedParams.horizonYears}
+                includePartialHorizon={debouncedParams.includePartialHorizon}
                 tightThresholdPct={debouncedParams.tightThresholdPct}
                 selectedStartYm={selectedStartYm}
                 onSelectCohort={(ym) => {

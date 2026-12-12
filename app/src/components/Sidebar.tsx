@@ -464,6 +464,23 @@ export function Sidebar({
           </p>
         </div>
 
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={params.includePartialHorizon}
+              onChange={(e) => update('includePartialHorizon', e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Include partial-horizon eras
+          </label>
+          <p className="text-[10px] text-slate-400 leading-snug">
+            When on, recent start years with less than the full horizon of data count toward all
+            survival and tightness stats, the heatmap, and Find Best Strategy (changing resets Find
+            Best Strategy).
+          </p>
+        </div>
+
         <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-[11px] space-y-1.5 text-slate-300 leading-relaxed">
           <div>
             <span className="font-semibold text-emerald-300">Canadian Tax Brackets:</span>{' '}

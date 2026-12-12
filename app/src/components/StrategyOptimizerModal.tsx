@@ -26,6 +26,7 @@ import {
   evaluateStrategiesAcrossAllYears,
   evaluateStrategiesForYear,
   getAllStartIndices,
+  getCompleteStartIndices,
   getAvailableStartYears,
   getStartingInvestableCad,
   sortDepletedResults,
@@ -234,8 +235,17 @@ export function StrategyOptimizerModal({
 
   const allYearsIndices = useMemo(() => {
     if (!open || evaluationScope !== 'all_years') return [];
-    return getAllStartIndices(series, effectiveAllYearsStart);
-  }, [open, evaluationScope, series, effectiveAllYearsStart]);
+    return params.includePartialHorizon
+      ? getAllStartIndices(series, effectiveAllYearsStart)
+      : getCompleteStartIndices(series, params.horizonYears, effectiveAllYearsStart);
+  }, [
+    open,
+    evaluationScope,
+    series,
+    effectiveAllYearsStart,
+    params.includePartialHorizon,
+    params.horizonYears,
+  ]);
 
   const baselineSummary = useMemo(() => {
     if (!open) return null;
@@ -356,19 +366,26 @@ export function StrategyOptimizerModal({
   );
 
   const prevTightThresholdRef = useRef(params.tightThresholdPct);
+  const prevIncludePartialRef = useRef(params.includePartialHorizon);
   useEffect(() => {
-    if (params.tightThresholdPct !== prevTightThresholdRef.current) {
+    if (
+      params.tightThresholdPct !== prevTightThresholdRef.current ||
+      params.includePartialHorizon !== prevIncludePartialRef.current
+    ) {
       prevTightThresholdRef.current = params.tightThresholdPct;
+      prevIncludePartialRef.current = params.includePartialHorizon;
       resetToBaseline();
     } else if (
       gridState.status !== 'idle' &&
       gridState.runParams &&
-      gridState.runParams.tightThresholdPct !== params.tightThresholdPct
+      (gridState.runParams.tightThresholdPct !== params.tightThresholdPct ||
+        !!gridState.runParams.includePartialHorizon !== params.includePartialHorizon)
     ) {
       resetToBaseline();
     }
   }, [
     params.tightThresholdPct,
+    params.includePartialHorizon,
     gridState.status,
     gridState.runParams,
     resetToBaseline,
@@ -433,7 +450,13 @@ export function StrategyOptimizerModal({
     const minYear = runScope === 'sp500' ? 1928 : 1971;
     const startIndicesForAll =
       runEvalScope === 'all_years'
-        ? getAllStartIndices(series, Math.max(minYear, runYear))
+        ? runParamsSnapshot.includePartialHorizon
+          ? getAllStartIndices(series, Math.max(minYear, runYear))
+          : getCompleteStartIndices(
+              series,
+              runParamsSnapshot.horizonYears,
+              Math.max(minYear, runYear),
+            )
         : [];
     if (runEvalScope === 'all_years' && startIndicesForAll.length === 0) return;
 

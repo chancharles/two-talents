@@ -113,6 +113,7 @@ export function parseSimulationParams(raw: unknown): SimulationParams {
     province: readEnumValue<ProvinceCode>(obj, 'province', PROVINCE_CODES),
     filingStatus: readEnumValue<FilingStatus>(obj, 'filingStatus', FILING_STATUSES),
     tightThresholdPct: readFiniteNumber(obj, 'tightThresholdPct'),
+    includePartialHorizon: obj.includePartialHorizon === true,
     nonRegUnrealizedGainPct: readFiniteNumber(obj, 'nonRegUnrealizedGainPct'),
     cppOasAnnualCad: readFiniteNumber(obj, 'cppOasAnnualCad'),
     cppOasStartYear: readFiniteNumber(obj, 'cppOasStartYear'),

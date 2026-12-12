@@ -217,7 +217,7 @@ function formatAccountLabel(acct: AccountType | 'cash_reserve'): string {
 }
 
 type TradeCallback = (
-  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal',
+  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal' | 'dividend' | 'interest',
   amountNominal: number,
   reason: string,
   detail: string | undefined,
@@ -408,6 +408,7 @@ interface StepMonthContext {
   params: SimulationParams;
   nasdaqLookup?: NasdaqLookup;
   onTrade?: TradeCallback;
+  income?: IncomeAccumulator;
 }
 
 interface StepMonthOutput {
@@ -662,7 +663,78 @@ function applyMonthlyDeployment(
   return { equities, undeployedCash, tranchesTriggered };
 }
 
+interface IncomeAccumulator {
+  dividendsTotal: number;
+  dividendsNonReg: number;
+  interest: number;
+}
+
+function createIncomeAccumulator(): IncomeAccumulator {
+  return { dividendsTotal: 0, dividendsNonReg: 0, interest: 0 };
+}
+
+function makeStubRecorder(
+  transactions: TradeTransaction[],
+  date: string,
+  ym: string,
+  close: number,
+  cpiFactor: number,
+): TradeCallback {
+  return (type, amountNominal, reason, detail, equitiesAfter, cashAfter) => {
+    if (amountNominal <= 0.01) return;
+    transactions.push({
+      type,
+      date,
+      ym,
+      amountNominal,
+      amountReal: amountNominal / cpiFactor,
+      equitiesNominal: equitiesAfter,
+      cashNominal: cashAfter,
+      equitiesReal: equitiesAfter / cpiFactor,
+      cashReal: cashAfter / cpiFactor,
+      sp500Close: close,
+      reason,
+      ...(detail ? { detail } : {}),
+    });
+  };
+}
+
+function flushIncomeEvents(
+  income: IncomeAccumulator | undefined,
+  onTrade: TradeCallback | undefined,
+  equities: number,
+  undeployedCash: number,
+  partialYear: boolean,
+): void {
+  if (!income) return;
+  const suffix = partialYear ? ' (Partial Year)' : '';
+  if (onTrade && income.dividendsTotal > 0.01) {
+    onTrade(
+      'dividend',
+      income.dividendsTotal,
+      `${partialYear ? 'Dividends' : 'Annual Dividends'}${suffix}`,
+      'Non-Reg (taxable) + TFSA/RRSP (tax-free) dividends, automatically reinvested',
+      equities,
+      undeployedCash,
+    );
+  }
+  if (onTrade && income.interest > 0.01) {
+    onTrade(
+      'interest',
+      income.interest,
+      `${partialYear ? 'Cash Interest' : 'Annual Cash Interest'}${suffix}`,
+      'Interest earned on the cash reserve and undeployed cash (reinvested into cash)',
+      equities,
+      undeployedCash,
+    );
+  }
+  income.dividendsTotal = 0;
+  income.dividendsNonReg = 0;
+  income.interest = 0;
+}
+
 function applyMonthlyCashflowsAndRebalance(input: {
+  income?: IncomeAccumulator;
   params: SimulationParams;
   monthOffset: number;
   ym: string;
@@ -696,7 +768,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
   snapshot: MonthlySnapshot;
   depleted: boolean;
 } {
-  const { params, monthOffset, ym, close, localDrawdown, canRebalance, onTrade } = input;
+  const { params, monthOffset, ym, close, localDrawdown, canRebalance, onTrade, income } = input;
   let {
     equities,
     cashReserve,
@@ -955,6 +1027,16 @@ function applyMonthlyCashflowsAndRebalance(input: {
       const refillScale = Math.max(0, 1 - ratio);
       accountBalances = scaleAccountBalances(accountBalances, refillScale);
       nonRegAcb *= refillScale;
+      if (onTrade) {
+        onTrade(
+          'sell',
+          refillAmount,
+          'Refill Cash Reserve',
+          'Market recovered: moved investments into the cash reserve',
+          equities,
+          undeployedCash,
+        );
+      }
     }
   }
 
@@ -981,6 +1063,21 @@ function applyMonthlyCashflowsAndRebalance(input: {
 
     if (doRebalance) {
       const rebalanced = rebalancePortfolio(equities, undeployedCash, targetEqWeight);
+      const rebDiff = rebalanced.equities - equities;
+      if (onTrade && Math.abs(rebDiff) > 0.01) {
+        onTrade(
+          rebDiff > 0 ? 'buy' : 'sell',
+          Math.abs(rebDiff),
+          doGlidepathStep
+            ? 'Glidepath Step'
+            : params.rebalanceMode === 'annual'
+              ? 'Annual Rebalance'
+              : 'Threshold Rebalance',
+          `Rebalance to ${Math.round(targetEqWeight * 100)}% equities`,
+          rebalanced.equities,
+          rebalanced.undeployedCash,
+        );
+      }
       if (rebalanced.equities < equities - 0.01) {
         const gainInfo = recordNonRegRealizedGain(
           equities - rebalanced.equities,
@@ -998,6 +1095,7 @@ function applyMonthlyCashflowsAndRebalance(input: {
 
   // 7. Annual Non-Reg Tax Settlement (interest, dividends, and realized capital gains)
   if (monthOffset % 12 === 0) {
+    flushIncomeEvents(income, onTrade, equities, undeployedCash, false);
     const interestReal = ytdNonRegInterestNominal / cpiFactor;
     const dividendsReal = ytdNonRegDividendsNominal / cpiFactor;
     const capGainsReal = ytdNonRegRealizedCapGainsNominal / cpiFactor;
@@ -1304,6 +1402,11 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
   }
   ytdNonRegDividendsNominal += nonRegDivEarned;
   ytdNonRegInterestNominal += nonRegCashInterestEarned;
+  if (ctx.income) {
+    ctx.income.dividendsTotal += equities * blendedDivRate;
+    ctx.income.dividendsNonReg += nonRegDivEarned;
+    ctx.income.interest += (undeployedCash + cashReserve) * monthlyCashReturn;
+  }
 
   equities = Math.max(0, equities * (1 + monthlyEquityReturn));
   cashReserve = Math.max(0, cashReserve * (1 + monthlyCashReturn));
@@ -1568,6 +1671,7 @@ function stepSingleMonth(ctx: StepMonthContext): StepMonthOutput {
     spendingScale,
     canRebalance,
     onTrade,
+    income: ctx.income,
   });
 
   return {
@@ -1624,6 +1728,7 @@ function simulateCohortDaily(
   let ytdTaxableIncomeReal = 0;
   let ytdNonRegInterestNominal = 0;
   let ytdNonRegDividendsNominal = 0;
+  const income = createIncomeAccumulator();
   let ytdNonRegRealizedCapGainsNominal = 0;
   if (initialBuckets.trade?.type === 'sell') {
     const startEqBefore = getStartingInvestableCad(params) * Math.max(0, Math.min(1, params.currentEquityPct));
@@ -1756,6 +1861,8 @@ function simulateCohortDaily(
 
   let monthOffset = 0;
   let dayInMonth = 0;
+  let lastDay: { date: string; ym: string; close: number } = startDay;
+  let lastCpiDaily = 1;
 
   for (
     let d = dailyStartIdx + 1;
@@ -1797,6 +1904,9 @@ function simulateCohortDaily(
 
     ytdNonRegDividendsNominal += nonRegDivEarned;
     ytdNonRegInterestNominal += nonRegCashInterestEarned;
+    income.dividendsTotal += equities * blendedDailyDivRate;
+    income.dividendsNonReg += nonRegDivEarned;
+    income.interest += (undeployedCash + cashReserve) * dailyCashReturn;
 
     equities = Math.max(0, equities * (1 + dailyEquityReturn));
     cashReserve = Math.max(0, cashReserve * (1 + dailyCashReturn));
@@ -1820,6 +1930,8 @@ function simulateCohortDaily(
       1 + params.inflationRate,
       (monthOffset + dayInMonth / daysInMonth) / 12,
     );
+    lastDay = day;
+    lastCpiDaily = cpiFactorDaily;
     const recordDailyTrade: TradeCallback | undefined = transactions
       ? (
           type,
@@ -2067,6 +2179,16 @@ function simulateCohortDaily(
       const targetEqWeight = getTargetEquityWeight(params, approxMonthOffset);
       if (Math.abs(equities / (equities + undeployedCash) - targetEqWeight) > 0.05) {
         const rebalanced = rebalancePortfolio(equities, undeployedCash, targetEqWeight);
+        if (recordDailyTrade && Math.abs(rebalanced.equities - equities) > 0.01) {
+          recordDailyTrade(
+            rebalanced.equities > equities ? 'buy' : 'sell',
+            Math.abs(rebalanced.equities - equities),
+            'Threshold Rebalance',
+            `Rebalance to ${Math.round(targetEqWeight * 100)}% equities`,
+            rebalanced.equities,
+            rebalanced.undeployedCash,
+          );
+        }
         if (rebalanced.equities < equities - 0.01) {
           const gainInfo = recordNonRegRealizedGain(
             equities - rebalanced.equities,
@@ -2166,6 +2288,7 @@ function simulateCohortDaily(
         spendingScale,
         canRebalance: canRebalanceMonthEnd,
         onTrade: recordDailyTrade,
+        income,
       });
 
       equities = cashflowOut.equities;
@@ -2212,6 +2335,16 @@ function simulateCohortDaily(
         depletionYear = snap.yearNumber;
       }
     }
+  }
+
+  if (transactions) {
+    flushIncomeEvents(
+      income,
+      makeStubRecorder(transactions, lastDay.date, lastDay.ym, lastDay.close, lastCpiDaily),
+      equities,
+      undeployedCash,
+      true,
+    );
   }
 
   const lastSnap = snapshots[snapshots.length - 1];
@@ -2268,6 +2401,7 @@ export function simulateCohort(
   let ytdTaxableIncomeReal = 0;
   let ytdNonRegInterestNominal = 0;
   let ytdNonRegDividendsNominal = 0;
+  const income = createIncomeAccumulator();
   let ytdNonRegRealizedCapGainsNominal = 0;
   if (initialBuckets.trade?.type === 'sell') {
     const startEqBefore = getStartingInvestableCad(params) * Math.max(0, Math.min(1, params.currentEquityPct));
@@ -2417,6 +2551,7 @@ export function simulateCohort(
       dipBuyAthSellState,
       params,
       nasdaqLookup,
+      income,
       onTrade: transactions
         ? (type, amountNominal, reason, detail, equitiesAfterNominal, cashAfterNominal, extra) => {
             if (type !== 'wait' && amountNominal <= 0.01) return;
@@ -2498,6 +2633,23 @@ export function simulateCohort(
     }
   }
 
+  if (transactions) {
+    const lastPt = series[startIdx + simMonths];
+    flushIncomeEvents(
+      income,
+      makeStubRecorder(
+        transactions,
+        lastPt.ym,
+        lastPt.ym,
+        lastPt.close,
+        Math.pow(1 + params.inflationRate, simMonths / 12),
+      ),
+      equities,
+      undeployedCash,
+      true,
+    );
+  }
+
   const lastSnap = snapshots[snapshots.length - 1];
 
   return {
@@ -2543,7 +2695,7 @@ export function runHistoricalGauntlet(
     seenYears.add(pt.year);
 
     const result = simulateCohort(series, i, params, dailySeries, { nasdaqLookup });
-    if (result.isPartial) {
+    if (result.isPartial && !params.includePartialHorizon) {
       partialCohorts.push(result);
     } else {
       completeCohorts.push(result);
@@ -2948,7 +3100,9 @@ export function evaluateStrategiesAcrossAllYears(
     minAllowedYear,
     startYear ?? minAllowedYear,
   );
-  const startIndices = getAllStartIndices(series, effectiveStartYear);
+  const startIndices = baseParams.includePartialHorizon
+    ? getAllStartIndices(series, effectiveStartYear)
+    : getCompleteStartIndices(series, baseParams.horizonYears, effectiveStartYear);
   const configs = buildDeploymentCombinationConfigs(baseParams);
 
   const results: YearStrategyResult[] =
@@ -2985,7 +3139,7 @@ export function evaluateStrategiesAcrossAllYears(
     startIndices.length > 0 ? series[startIndices[startIndices.length - 1]] : null;
   const eraLabel =
     firstStart && lastStart
-      ? `All Eras (${firstStart.year}–${lastStart.year}, ${startIndices.length} cohorts, incl. partial)`
+      ? `All Eras (${firstStart.year}–${lastStart.year}, ${startIndices.length} cohorts${baseParams.includePartialHorizon ? ', incl. partial' : ''})`
       : `No eras available from ${effectiveStartYear}`;
 
   return {

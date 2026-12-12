@@ -116,6 +116,8 @@ export interface SimulationParams {
   province: ProvinceCode;
   filingStatus: FilingStatus;
   tightThresholdPct: number;
+  /** When true, partial-horizon cohorts count toward survival/tightness stats. */
+  includePartialHorizon: boolean;
   nonRegUnrealizedGainPct: number;
   cppOasAnnualCad: number;
   cppOasStartYear: number;
@@ -221,7 +223,7 @@ export interface AnnualTaxBreakdown {
 }
 
 export interface TradeTransaction {
-  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal';
+  type: 'buy' | 'sell' | 'expense_sell' | 'tax' | 'wait' | 'withdrawal' | 'dividend' | 'interest';
   date: string;
   ym: string;
   amountNominal: number;

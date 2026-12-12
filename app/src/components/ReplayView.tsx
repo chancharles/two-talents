@@ -24,6 +24,7 @@ import {
   ArrowUpRight,
   Calendar,
   Clock,
+  Coins,
   Info,
   Receipt,
   TrendingDown,
@@ -93,6 +94,8 @@ export function ReplayView({
     tax: true,
     wait: true,
     withdrawal: true,
+    dividend: true,
+    interest: true,
   });
 
   const toggleTxType = (type: TradeTransaction['type']) => {
@@ -138,6 +141,8 @@ export function ReplayView({
   const taxCount = transactions.filter((t) => t.type === 'tax').length;
   const waitCount = transactions.filter((t) => t.type === 'wait').length;
   const withdrawalCount = transactions.filter((t) => t.type === 'withdrawal').length;
+  const dividendCount = transactions.filter((t) => t.type === 'dividend').length;
+  const interestCount = transactions.filter((t) => t.type === 'interest').length;
   const filteredTransactions = transactions.filter((t) => visibleTxTypes[t.type]);
 
   // Sample quarterly or every 3 months for crisp chart rendering (keep month 0 & final month)
@@ -618,6 +623,34 @@ export function ReplayView({
                   {withdrawalCount} {withdrawalCount === 1 ? 'Withdrawal' : 'Withdrawals'}
                 </button>
               )}
+              {dividendCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('dividend')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.dividend
+                      ? 'bg-teal-500/15 border-teal-500/30 text-teal-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
+                  <Coins className="w-3 h-3" />
+                  {dividendCount} {dividendCount === 1 ? 'Dividend' : 'Dividends'}
+                </button>
+              )}
+              {interestCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleTxType('interest')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition cursor-pointer ${
+                    visibleTxTypes.interest
+                      ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-500 opacity-50 line-through'
+                  }`}
+                >
+                  <Coins className="w-3 h-3" />
+                  {interestCount} Interest
+                </button>
+              )}
               {taxCount > 0 && (
                 <button
                   type="button"
@@ -669,6 +702,8 @@ export function ReplayView({
                     const isTax = tx.type === 'tax';
                     const isWait = tx.type === 'wait';
                     const isWithdrawal = tx.type === 'withdrawal';
+                    const isDividend = tx.type === 'dividend';
+                    const isInterest = tx.type === 'interest';
                     const eqVal = realMode ? tx.equitiesReal : tx.equitiesNominal;
                     const cashVal = realMode ? tx.cashReal : tx.cashNominal;
                     const showTooltip = (el: HTMLElement) => {
@@ -698,7 +733,11 @@ export function ReplayView({
                                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                 : isWait
                                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                                  : isWithdrawal
+                                  : isDividend
+                                    ? 'bg-teal-500/15 border-teal-500/40 text-teal-300'
+                                    : isInterest
+                                      ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                                      : isWithdrawal
                                     ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
                                     : isTax
                                       ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
@@ -711,6 +750,8 @@ export function ReplayView({
                               <ArrowDownLeft className="w-3 h-3" />
                             ) : isWait ? (
                               <Clock className="w-3 h-3" />
+                            ) : isDividend || isInterest ? (
+                              <Coins className="w-3 h-3" />
                             ) : isWithdrawal ? (
                               <Wallet className="w-3 h-3" />
                             ) : isTax ? (
@@ -722,7 +763,11 @@ export function ReplayView({
                               ? 'Buy'
                               : isWait
                                 ? 'Wait'
-                                : isWithdrawal
+                                : isDividend
+                                  ? 'Dividend'
+                                  : isInterest
+                                    ? 'Interest'
+                                    : isWithdrawal
                                   ? 'Withdraw'
                                   : isTax
                                     ? 'Tax'

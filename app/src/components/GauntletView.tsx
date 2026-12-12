@@ -25,6 +25,7 @@ interface GauntletViewProps {
   summary: GauntletSummary;
   realMode: boolean;
   horizonYears: number;
+  includePartialHorizon?: boolean;
   tightThresholdPct: number;
   selectedStartYm: string;
   onSelectCohort: (startYm: string) => void;
@@ -53,6 +54,7 @@ export function GauntletView({
   summary,
   realMode,
   horizonYears,
+  includePartialHorizon = false,
   tightThresholdPct,
   selectedStartYm,
   onSelectCohort,
@@ -159,7 +161,7 @@ export function GauntletView({
           icon={<ShieldCheck className="w-5 h-5 text-emerald-400" />}
           label={`${horizonYears}-Yr Survival Rate`}
           value={formatPct(summary.survivalRate, 1)}
-          subtext={`${summary.survivalCount} of ${summary.totalCompleteCount} complete eras (1928–${1928 + summary.totalCompleteCount - 1})`}
+          subtext={`${summary.survivalCount} of ${summary.totalCompleteCount} ${includePartialHorizon ? 'eras incl. partial' : 'complete eras'} (1928–${1928 + summary.totalCompleteCount - 1})`}
           accent={summary.survivalRate >= 0.9 ? 'emerald' : summary.survivalRate >= 0.75 ? 'amber' : 'rose'}
         />
         <KpiCard
@@ -198,7 +200,7 @@ export function GauntletView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-slate-100">
-              Historical Start-Year Heatmap ({horizonYears}-Year Complete Eras)
+              Historical Start-Year Heatmap ({includePartialHorizon ? `${horizonYears}-Year Horizon, incl. Partial Eras` : `${horizonYears}-Year Complete Eras`})
             </h3>
             <p className="text-xs text-slate-400">
               Each cohort buys at January month-end (<code>YYYY-01</code>), with the first monthly return in February. Click any start year to inspect its full replay.
@@ -262,7 +264,7 @@ export function GauntletView({
           </div>
         </div>
 
-        <div className="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-12 gap-2">
+        <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2">
           {summary.completeCohorts.map((c) => {
             const crash = CRASH_YEAR_LABELS[c.startYear];
             const isBest = c.startYm === bestStartYm;
@@ -301,14 +303,12 @@ export function GauntletView({
                 title={`${c.startYm}: ${outcomeText}${tooltipTags.length > 0 ? ` · ${tooltipTags.join(' · ')}` : ''}`}
               >
                 <div className="text-xs font-bold">{c.startYear}</div>
+                <div className="text-[9px] opacity-60 leading-tight">
+                  ends {c.endYm.slice(0, 4)}
+                </div>
                 <div className="text-[10px] opacity-85 truncate">
                   {c.survived ? formatCad(endingValue(c), true) : `Yr ${c.depletionYear}`}
                 </div>
-                {c.survived && (
-                  <div className="text-[9px] opacity-75 truncate leading-tight">
-                    Min {formatCad(minValue(c), true)}
-                  </div>
-                )}
                 {isTight && tightLabel && (
                   <div className="text-[9px] font-medium text-amber-300 leading-tight truncate">
                     Tight {tightLabel}
@@ -337,7 +337,7 @@ export function GauntletView({
         {summary.partialCohorts.length > 0 && (
           <div className="pt-3 border-t border-slate-800/80 space-y-2">
             <div className="text-xs font-medium text-slate-400">
-              Partial-Horizon Stress Tests (&lt;{horizonYears} yrs available through 2026-11 — excluded from {horizonYears}-yr survival rate)
+              Partial-Horizon Stress Tests (&lt;{horizonYears} yrs available through 2026-11)
               {' · '}
               Partial Survival Rate:{' '}
               <strong className="text-slate-200">
@@ -345,7 +345,7 @@ export function GauntletView({
                 {formatPct(summary.partialCohorts.filter((c) => c.survived).length / summary.partialCohorts.length, 1)})
               </strong>
             </div>
-            <div className="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-12 gap-1.5">
+            <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2">
               {summary.partialCohorts.map((c) => {
                 const crash = CRASH_YEAR_LABELS[c.startYear];
                 return (
@@ -363,7 +363,7 @@ export function GauntletView({
                     title={`${c.startYm} (${c.yearsSimulated} yrs elapsed): ${c.survived ? `Survived (${formatCad(endingValue(c), true)})` : `Depleted Yr ${c.depletionYear}`}${crash ? ` · ${crash.full}` : ''}`}
                   >
                     <div className="font-semibold">{c.startYear}</div>
-                    <div className="text-[9px] opacity-75">{c.yearsSimulated}y</div>
+                    <div className="text-[9px] opacity-60 leading-tight">ends {c.endYm.slice(0, 4)}</div>
                     <div className="text-[10px] opacity-85 truncate">
                       {c.survived ? formatCad(endingValue(c), true) : `Yr ${c.depletionYear}`}
                     </div>
